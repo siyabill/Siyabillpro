@@ -13,6 +13,11 @@ import { initAnalytics } from './utils/analytics'
 initAnalytics();
 
 const isElectronRuntime = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
+const isVercelAnalyticsEnabled =
+  !isElectronRuntime &&
+  typeof window !== 'undefined' &&
+  (import.meta.env.VITE_ENABLE_VERCEL_ANALYTICS === 'true' ||
+    window.location.hostname.endsWith('.vercel.app'));
 
 const sentryDsn = import.meta.env.VITE_SENTRY_DSN;
 if (sentryDsn) {
@@ -165,7 +170,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
         <AppProvider>
           <ToastProvider>
             <App />
-            {!isElectronRuntime && <Analytics />}
+            {isVercelAnalyticsEnabled && <Analytics />}
           </ToastProvider>
         </AppProvider>
       </ThemeProvider>
