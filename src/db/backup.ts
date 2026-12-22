@@ -30,7 +30,7 @@ const HYBRID_TABLE_MAP: Record<string, { toArray: () => Promise<any[]>; bulkPut:
 export async function exportDbToJson(): Promise<void> {
   const backup: any = {
     app: 'siya-bill',
-    version: import.meta.env.VITE_APP_VERSION || '3.6.1',
+    version: import.meta.env.VITE_APP_VERSION || '0.0.1',
     schemaVersion: localDb.verno,
     timestamp: Date.now(),
     tables: {}

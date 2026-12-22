@@ -125,7 +125,7 @@ export default function RestaurantSettings() {
     onlineTakeawayEnabled: true
   });
 
-  const [appVersion, setAppVersion] = useState(import.meta.env.VITE_APP_VERSION || '3.6.1');
+  const [appVersion, setAppVersion] = useState(import.meta.env.VITE_APP_VERSION || '0.0.1');
 
   const [loadingTimedOut, setLoadingTimedOut] = useState(false);
 

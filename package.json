@@ -1,10 +1,10 @@
 {
-  "name": "siyabillpro",
-  "productName": "Siyabillpro",
-  "author": "Siyabillpro",
-  "description": "Siyabillpro - Professional Restaurant POS System",
+  "name": "siya-bill",
+  "productName": "Siya Bill",
+  "author": "Siya Bill",
+  "description": "Siya Bill - Professional Restaurant POS System",
   "private": true,
-  "version": "3.6.1",
+  "version": "0.0.1",
   "main": "electron/main.js",
   "scripts": {
     "dev": "vite",
@@ -67,7 +67,7 @@
   },
   "build": {
     "appId": "com.siyabillpro.app",
-    "productName": "Siyabillpro",
+    "productName": "Siya Bill",
     "publish": [
       {
         "provider": "github",
@@ -91,7 +91,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Siyabillpro",
+      "shortcutName": "Siya Bill",
       "deleteAppDataOnUninstall": false,
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico"

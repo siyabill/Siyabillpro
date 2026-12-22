@@ -265,7 +265,7 @@ export function AppLayout({
           )}
         </nav>
         <div className="mt-auto pt-4 border-t border-gray-100 dark:border-slate-800 w-full flex justify-center">
-          <span className="text-xs font-black text-gray-300 dark:text-slate-600 tracking-tighter">V{import.meta.env.VITE_APP_VERSION || '3.6.1'}</span>
+          <span className="text-xs font-black text-gray-300 dark:text-slate-600 tracking-tighter">V{import.meta.env.VITE_APP_VERSION || '0.0.1'}</span>
         </div>
       </div>
 

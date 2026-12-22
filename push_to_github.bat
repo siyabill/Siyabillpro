@@ -1,6 +1,6 @@
 @echo off
 echo ========================================================
-echo   Siyabillpro POS - Push to GitHub
+echo   Siya Bill POS - Push to GitHub
 echo   Target: https://github.com/siyabill/Siyabillpro.git
 echo ========================================================
 echo.
