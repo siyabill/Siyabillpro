@@ -1,0 +1,26 @@
+node_modules
+dist
+release
+.env
+.env.local
+.env.*
+!.env.example
+*.log
+.DS_Store
+.vscode/
+.wwebjs_auth/
+**/.wwebjs_auth/
+.wwebjs_cache/
+**/wwebjs_cache/
+scratch/
+dist-electron/
+New folder/
+*.pfx
+*.p12
+*.key
+
+# Playwright
+playwright-report/
+test-results/
+e2e/.auth/
+coverage/
