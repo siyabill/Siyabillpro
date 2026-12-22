@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { ShieldAlert, CheckCircle2, ShieldCheck, KeyRound, Copy, HelpCircle, PhoneCall, Gift, Zap, X, CreditCard, Loader2, Clock } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
-import { db } from '../db';
+import { db, localDb, pullTable, notifyGlobalChange } from '../db';
 import { parseAndValidateLicense } from '../utils/license';
 import { useToast } from './Toast';
 import { supabase } from '../supabase';
@@ -87,6 +87,7 @@ export default function Subscription({
         const { data, error } = await supabase
           .from('settings')
           .select('data')
+          .eq('app_user_id', 'global')
           .eq('id', 'pricing_plans')
           .maybeSingle();
 
@@ -157,82 +158,28 @@ export default function Subscription({
         return;
       }
 
-      let planDuration = 0;
-      if (validation.plan === 'monthly') planDuration = 30 * 24 * 60 * 60 * 1000;
-      else if (validation.plan === 'half-yearly') planDuration = 180 * 24 * 60 * 60 * 1000;
-      else if (validation.plan === 'yearly') planDuration = 365 * 24 * 60 * 60 * 1000;
-
-      const isCurrentlyPremium = settings?.subscriptionStatus === 'premium' && settings?.subscriptionExpiry && settings.subscriptionExpiry > Date.now();
-      let finalExpiry = validation.expiry;
-      if (validation.plan !== 'lifetime' && planDuration > 0) {
-        const baseExpiry = isCurrentlyPremium ? settings.subscriptionExpiry : Date.now();
-        finalExpiry = baseExpiry + planDuration;
+      if (!supabase) {
+        throw new Error('Cloud connection is required to activate a license key.');
       }
 
-      // Verify & claim on server BEFORE updating local subscription state
-      let serverHandled = false;
-      if (supabase) {
-        const { data: { session } } = await supabase.auth.getSession();
-        const userId = session?.user?.id || '';
-        if (!userId) {
-          throw new Error('Authentication session expired. Please sign in again to activate.');
-        }
+      // Verify & claim atomically on server (fail closed — no direct table fallback)
+      const { data: { session } } = await supabase.auth.getSession();
+      const userId = session?.user?.id || '';
+      if (!userId) {
+        throw new Error('Authentication session expired. Please sign in again to activate.');
+      }
 
-        // Prefer atomic server RPC activate_license when migration is applied
-        const { data: rpcData, error: rpcErr } = await supabase.rpc('activate_license', {
-          p_license_key: cleanInputKey,
-          p_restaurant_code: restaurantCode
-        });
+      const { data: rpcData, error: rpcErr } = await supabase.rpc('activate_license', {
+        p_license_key: cleanInputKey,
+        p_restaurant_code: restaurantCode
+      });
 
-        if (!rpcErr && rpcData) {
-          const res = rpcData as any;
-          if (!res.success) {
-            throw new Error(res.message || 'License activation rejected by server');
-          }
-          if (res.subscription_expiry) {
-            finalExpiry = Number(res.subscription_expiry);
-          }
-          serverHandled = true;
-        } else if (!rpcErr || (rpcErr.code !== '42883' && rpcErr.code !== 'PGRST202' && !String(rpcErr.message || '').includes('activate_license'))) {
-          if (rpcErr) throw rpcErr;
-        }
-
-        // Fallback for deployments where activate_license SQL migration hasn't been applied yet
-        if (!serverHandled) {
-          const { data: existingLic, error: licLookupErr } = await supabase
-            .from('licenses')
-            .select('id, status, claimed_by_user_id, license_key, restaurant_code')
-            .ilike('license_key', cleanInputKey)
-            .maybeSingle();
-
-          if (!licLookupErr && existingLic) {
-            if (existingLic.status === 'claimed') {
-              if (existingLic.claimed_by_user_id && existingLic.claimed_by_user_id !== userId) {
-                throw new Error('This license key has already been claimed by another account!');
-              }
-              // Same user re-activating an already-claimed key: restore without stacking extra duration
-              finalExpiry = Math.max(settings?.subscriptionExpiry || 0, validation.expiry);
-            } else if (existingLic.status === 'active') {
-              const { data: updatedRows, error: claimErr } = await supabase
-                .from('licenses')
-                .update({
-                  status: 'claimed',
-                  claimed_by_user_id: userId,
-                  claimed_at: new Date().toISOString()
-                })
-                .eq('id', existingLic.id)
-                .eq('status', 'active')
-                .select('id');
-
-              if (claimErr) throw claimErr;
-              if (!updatedRows || updatedRows.length === 0) {
-                throw new Error('This license key has already been claimed!');
-              }
-            } else {
-              throw new Error('License key is inactive or revoked.');
-            }
-          }
-        }
+      if (rpcErr) {
+        throw rpcErr;
+      }
+      const res = rpcData as any;
+      if (!res || !res.success) {
+        throw new Error(res?.message || 'License activation rejected by server');
       }
 
       let rewardGranted = false;
@@ -241,17 +188,15 @@ export default function Subscription({
       if (
         (validation.plan === 'yearly' || validation.plan === 'lifetime') &&
         settings?.referredBy &&
-        !settings?.referredByRewardGranted &&
-        supabase
+        !settings?.referredByRewardGranted
       ) {
         try {
-          const { data, error: rpcErr } = await supabase.rpc('grant_referrer_reward', { p_referrer_code: settings.referredBy });
-          if (rpcErr) {
-            logger.error('Failed to grant referrer reward via RPC:', rpcErr);
+          const { data, error: rewardErr } = await supabase.rpc('grant_referrer_reward', { p_referrer_code: settings.referredBy });
+          if (rewardErr) {
+            logger.error('Failed to grant referrer reward via RPC:', rewardErr);
           } else {
             const result = data as any;
             if (result && result.success) {
-              finalExpiry = finalExpiry + 30 * 24 * 60 * 60 * 1000;
               rewardGranted = true;
               logger.log('Referral reward of 30 days granted to referrer:', settings.referredBy);
             } else {
@@ -263,15 +208,24 @@ export default function Subscription({
         }
       }
 
-      // Update local Dexie DB settings
-      await safeUpdateSettings({
-        subscriptionStatus: 'premium',
-        subscriptionPlan: validation.plan,
-        subscriptionExpiry: finalExpiry,
-        licenseKey: cleanInputKey,
-        activationDate: Date.now(),
-        ...(rewardGranted ? { referredByRewardGranted: true } : {})
-      });
+      // Refresh authoritative subscription fields from server into local Dexie only
+      // (never write protected subscription columns back to Supabase from the client)
+      const pulled = await pullTable('restaurant_profile', userId);
+      if (!pulled) {
+        const profileTable = localDb.table('restaurant_profile');
+        const existingLocal = (await profileTable.get('global')) || {};
+        await profileTable.put({
+          ...existingLocal,
+          id: 'global',
+          subscriptionStatus: res.subscription_status || 'premium',
+          subscriptionPlan: res.subscription_plan || validation.plan,
+          subscriptionExpiry: res.subscription_expiry ? Number(res.subscription_expiry) : existingLocal.subscriptionExpiry,
+          licenseKey: cleanInputKey,
+          activationDate: res.activation_date ? Number(res.activation_date) : Date.now(),
+          ...(rewardGranted ? { referredByRewardGranted: true } : {})
+        });
+        notifyGlobalChange('restaurant_profile');
+      }
 
       showToast(
         rewardGranted
@@ -282,9 +236,9 @@ export default function Subscription({
 
       setLicenseKeyInput('');
       if (onActivationSuccess) onActivationSuccess();
-    } catch (error) {
+    } catch (error: any) {
       console.error('Activation Error:', error);
-      showToast('Activation failed! Please check your key.', 'error');
+      showToast(error?.message || 'Activation failed! Please check your key.', 'error');
     } finally {
       setIsActivating(false);
     }
@@ -327,12 +281,22 @@ export default function Subscription({
         return;
       }
 
-      // Save locally to update local state and trigger sync
-      await safeUpdateSettings({
-        referralClaimed: true,
-        referredBy: cleanCode,
-        referredByRewardGranted: false
-      });
+      // Refresh local profile from Supabase (server RPC already updated referral columns)
+      const { data: { session } } = await supabase.auth.getSession();
+      const userId = session?.user?.id || '';
+      const pulled = userId ? await pullTable('restaurant_profile', userId) : false;
+      if (!pulled) {
+        const profileTable = localDb.table('restaurant_profile');
+        const existingLocal = (await profileTable.get('global')) || {};
+        await profileTable.put({
+          ...existingLocal,
+          id: 'global',
+          referralClaimed: true,
+          referredBy: cleanCode,
+          referredByRewardGranted: false
+        });
+        notifyGlobalChange('restaurant_profile');
+      }
 
       showToast(result?.message || '🎉 Referral code applied successfully!', 'success');
       setLicenseKeyInput('');
@@ -403,15 +367,27 @@ export default function Subscription({
     };
     loadPaymentSettings();
 
-    // Subscribe to realtime database updates
-    const channel = supabase.channel('my_payment_requests')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'payment_requests' }, () => {
-        fetchPendingRequest();
-      })
-      .subscribe();
+    // Subscribe to realtime database updates scoped to the authenticated tenant
+    let cancelled = false;
+    let channel: ReturnType<NonNullable<typeof supabase>['channel']> | null = null;
+
+    const subscribePaymentRequests = async () => {
+      if (!supabase) return;
+      const { data: { session } } = await supabase.auth.getSession();
+      const currentUserId = session?.user?.id || '';
+      if (!currentUserId || cancelled) return;
+
+      channel = supabase.channel('my_payment_requests')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'payment_requests', filter: `app_user_id=eq.${currentUserId}` }, () => {
+          fetchPendingRequest();
+        })
+        .subscribe();
+    };
+    subscribePaymentRequests();
 
     return () => {
-      if (supabase) supabase.removeChannel(channel);
+      cancelled = true;
+      if (supabase && channel) supabase.removeChannel(channel);
     };
   }, []);
 
@@ -553,10 +529,14 @@ export default function Subscription({
                     onClick={async () => {
                       if (supabase) {
                         try {
+                          const { data: { session } } = await supabase.auth.getSession();
+                          const userId = session?.user?.id || '';
+                          if (!userId) throw new Error('Authentication required.');
                           const { error } = await supabase
                             .from('payment_requests')
                             .delete()
-                            .eq('id', pendingRequest.id);
+                            .eq('id', pendingRequest.id)
+                            .eq('app_user_id', userId);
                           if (error) throw error;
                           showToast('Rejected request dismissed. You can submit a new payment request.', 'success');
                         } catch (err: any) {

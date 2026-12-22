@@ -129,7 +129,13 @@ export default function RestaurantProfile() {
     if (!existingRequest || !supabase) return;
     setCancelReqLoading(true);
     try {
-      const { error } = await supabase.from('account_requests').update({ status: 'cancelled' }).eq('id', existingRequest.id);
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) throw new Error('Not authenticated');
+      const { error } = await supabase
+        .from('account_requests')
+        .update({ status: 'cancelled' })
+        .eq('id', existingRequest.id)
+        .eq('app_user_id', user.id);
       if (error) throw error;
       showToast('Request cancelled successfully.', 'success');
       setExistingRequest(null);
@@ -200,8 +206,8 @@ export default function RestaurantProfile() {
 
   const handlePasswordChange = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!passwordData.newPassword || passwordData.newPassword.length < 6) {
-      showToast('Password must be at least 6 characters!', 'error');
+    if (!passwordData.newPassword || passwordData.newPassword.length < 8) {
+      showToast('Password must be at least 8 characters!', 'error');
       return;
     }
     if (passwordData.newPassword !== passwordData.confirmPassword) {
@@ -484,7 +490,7 @@ export default function RestaurantProfile() {
                   value={passwordData.newPassword} 
                   onChange={e => setPasswordData({...passwordData, newPassword: e.target.value})} 
                   className="px-4 py-2.5 rounded-xl border border-gray-200 dark:border-slate-700 focus:outline-none focus:border-orange-500 text-sm font-bold bg-white dark:bg-slate-800 text-gray-800 dark:text-slate-200 transition-colors" 
-                  placeholder="Minimum 6 characters" 
+                  placeholder="Minimum 8 characters" 
                 />
               </div>
               

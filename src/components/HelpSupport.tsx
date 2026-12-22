@@ -101,19 +101,19 @@ export default function HelpSupport() {
         userId = session?.user?.id || '';
       }
 
-      // Fetch restaurant settings to get code and name
-      const { data: settingsData } = await supabase
-        .from('settings')
-        .select('data')
+      // Fetch restaurant profile to get code and name
+      const { data: profileData } = await supabase
+        .from('restaurant_profile')
+        .select('restaurant_code, restaurant_name')
         .eq('app_user_id', userId)
         .eq('id', 'global')
         .maybeSingle();
 
       let restCode = 'UNKNOWN';
       let restName = 'Unknown Restaurant';
-      if (settingsData && settingsData.data) {
-        restCode = settingsData.data.restaurantCode || 'UNKNOWN';
-        restName = settingsData.data.restaurantName || 'Unknown Restaurant';
+      if (profileData) {
+        restCode = profileData.restaurant_code || 'UNKNOWN';
+        restName = profileData.restaurant_name || 'Unknown Restaurant';
       }
 
       const priority = issueType === 'bug' ? 'high' : issueType === 'printer' ? 'high' : 'medium';
@@ -153,7 +153,7 @@ export default function HelpSupport() {
       const formattedText = `*POS SUPPORT TICKET*\n-----------------------------\n*Name:* ${name}\n*Contact Info:* ${email || 'Not Provided'}\n*Subject:* ${subject}\n*Issue Type:* ${typeLabel}\n*Message:* \n"${message}"\n-----------------------------\nSent via Restaurant POS Support Form`;
 
       const whatsappUrl = `https://wa.me/918677994666?text=${encodeURIComponent(formattedText)}`;
-      window.open(whatsappUrl, '_blank');
+      window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
       showToast('Support ticket sent via WhatsApp!', 'success');
     } finally {
       setIsSubmitting(false);
@@ -176,6 +176,13 @@ export default function HelpSupport() {
 
       const updatedReplies = [...(ticket.replies || []), newReply];
 
+      let userId = localStorage.getItem('activeUserId') || '';
+      if (!userId) {
+        const { data: { session } } = await supabase.auth.getSession();
+        userId = session?.user?.id || '';
+      }
+      if (!userId) throw new Error('Not authenticated');
+
       const { error } = await supabase
         .from('support_tickets')
         .update({
@@ -183,7 +190,8 @@ export default function HelpSupport() {
           status: 'open', // Re-open or mark as open for admin view
           updated_at: new Date().toISOString()
         })
-        .eq('id', ticketId);
+        .eq('id', ticketId)
+        .eq('app_user_id', userId);
 
       if (error) throw error;
 

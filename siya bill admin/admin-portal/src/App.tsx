@@ -19,9 +19,96 @@ import { AnalyticsView } from './components/AnalyticsView';
 import { BlockedView } from './components/BlockedView';
 import { BackupsView } from './components/BackupsView';
 
+class SafeUserError extends Error {}
+
+const MAX_BACKUP_ROWS_PER_TABLE = 25000;
+const FORBIDDEN_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const ALLOWED_RESTORE_TABLES = new Set([
+  'licenses',
+  'subscription_plans',
+  'support_tickets',
+  'settings',
+  'settings_global',
+  'categories',
+  'menu_items',
+  'bills',
+  'bill_items',
+  'stock_items',
+  'stock_transactions',
+  'kds_orders',
+  'staff_roles',
+  'staff_members',
+  'deleted_records'
+]);
+
+const isSuperAdminUser = (u: User | null | undefined): boolean => {
+  return u?.app_metadata?.role === 'superadmin' && Boolean(u?.email_confirmed_at);
+};
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+};
+
+const hasUnsafeKeys = (value: unknown, depth = 0): boolean => {
+  if (depth > 20) return true;
+  if (Array.isArray(value)) {
+    return value.some(item => hasUnsafeKeys(item, depth + 1));
+  }
+  if (isPlainObject(value)) {
+    for (const key of Object.getOwnPropertyNames(value)) {
+      if (FORBIDDEN_OBJECT_KEYS.has(key)) return true;
+      if (hasUnsafeKeys(value[key], depth + 1)) return true;
+    }
+  }
+  return false;
+};
+
+const formatSafeError = (err: unknown, fallback: string): string => {
+  if (err instanceof SafeUserError) {
+    return err.message;
+  }
+  const errObj = err as { code?: unknown; message?: unknown } | null | undefined;
+  const code = typeof errObj?.code === 'string' ? errObj.code : '';
+  const msg = typeof errObj?.message === 'string' ? errObj.message.toLowerCase() : '';
+
+  if (code === '42P01' || msg.includes('does not exist')) {
+    return 'The requested database table is not available yet.';
+  }
+  if (code === '42501' || msg.includes('permission denied') || msg.includes('row-level security')) {
+    return 'You do not have permission to perform this action.';
+  }
+  if (code === '23505' || msg.includes('duplicate key')) {
+    return 'A record with this identifier already exists.';
+  }
+  if (code === '23503' || msg.includes('foreign key')) {
+    return 'Referenced record is missing or still in use.';
+  }
+  if (code === '22P02' || msg.includes('invalid input syntax')) {
+    return 'Invalid input format provided.';
+  }
+  if (code === 'PGRST301' || msg.includes('jwt') || msg.includes('token') || msg.includes('session expired')) {
+    return 'Your session has expired. Please sign in again.';
+  }
+  if (msg.includes('invalid login credentials')) {
+    return 'Invalid email or password.';
+  }
+  if (msg.includes('email not confirmed')) {
+    return 'Please verify your email address before signing in.';
+  }
+  if (msg.includes('rate limit') || msg.includes('too many requests')) {
+    return 'Too many requests. Please wait a moment and try again.';
+  }
+  if (msg.includes('failed to fetch') || msg.includes('network')) {
+    return 'Network error. Please check your connection and try again.';
+  }
+  return fallback;
+};
+
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
-  const [email, setEmail] = useState('gudduk483@gmail.com');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
@@ -42,18 +129,6 @@ export default function App() {
   const [genLoading, setGenLoading] = useState(false);
   const [, setGenSuccessMsg] = useState('');
 
-  // Dynamic Pricing Configurations Inputs
-  const [monthlyPrice, setMonthlyPrice] = useState('999');
-  const [monthlyFeatures, setMonthlyFeatures] = useState("Quick Billing & KOTnKDS & Stock ManagernRealtime Cloud Sync");
-
-  const [halfYearlyPrice, setHalfYearlyPrice] = useState('4999');
-  const [halfYearlyFeatures, setHalfYearlyFeatures] = useState("Quick Billing & KOTnKDS & Stock ManagernRealtime Cloud Sync");
-
-  const [yearlyPrice, setYearlyPrice] = useState('7999');
-  const [yearlyFeatures, setYearlyFeatures] = useState("Quick Billing & KOTnKDS & Stock ManagernRealtime Cloud Sync");
-
-  const [pricingLoading, setPricingLoading] = useState(false);
-
   // Announcement Broadcaster states
   const [announcementInput, setAnnouncementInput] = useState('');
   const [activeBroadcast, setActiveBroadcast] = useState('');
@@ -72,7 +147,10 @@ export default function App() {
 
   // Poll for Live Presence Pings
   useEffect(() => {
-    if (!supabase) return;
+    if (!supabase || !user) {
+      setLiveRestaurantsCount(0);
+      return;
+    }
     const fetchLivePresence = async () => {
       try {
         const { data } = await supabase
@@ -94,7 +172,7 @@ export default function App() {
     fetchLivePresence();
     const interval = setInterval(fetchLivePresence, 10000); // Poll every 10 seconds
     return () => clearInterval(interval);
-  }, []);
+  }, [user]);
 
   // Expanded Super Admin Portal State Variables
   // 1. Support Tickets
@@ -137,7 +215,7 @@ export default function App() {
     setUpdatingSeq(true);
     try {
       const newSeqNum = parseInt(editingBillSeq);
-      if (isNaN(newSeqNum) || newSeqNum < 1) throw new Error('Invalid Bill Sequence Number');
+      if (isNaN(newSeqNum) || newSeqNum < 1) throw new SafeUserError('Invalid Bill Sequence Number');
 
       const { error } = await supabase
         .from('restaurant_settings')
@@ -160,7 +238,7 @@ export default function App() {
       setSelectedLiveOutlet({ ...selectedLiveOutlet, billSequence: newSeqNum });
     } catch (err: any) {
       console.error(err);
-      showToast(err.message || 'Failed to update Bill Sequence', 'error');
+      showToast(formatSafeError(err, 'Failed to update Bill Sequence'), 'error');
     } finally {
       setUpdatingSeq(false);
     }
@@ -183,22 +261,25 @@ export default function App() {
 
   // Check active session on mount
   useEffect(() => {
-    // Satisfy strict compiler unused vars rule
-    if (false as boolean) {
-      console.log(pricingLoading, handleSavePricing);
-    }
-
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session && session.user && session.user.email?.toLowerCase() === 'gudduk483@gmail.com') {
+    supabase.auth.getSession().then(async ({ data: { session } }) => {
+      if (session?.user && isSuperAdminUser(session.user)) {
         setUser(session.user);
       } else {
+        if (session?.user) {
+          await supabase.auth.signOut();
+        }
         setUser(null);
       }
     });
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (session && session.user && session.user.email?.toLowerCase() === 'gudduk483@gmail.com') {
-        setUser(session.user);
+      if (session?.user) {
+        if (isSuperAdminUser(session.user)) {
+          setUser(session.user);
+        } else {
+          setUser(null);
+          void supabase.auth.signOut();
+        }
       } else {
         setUser(null);
       }
@@ -266,30 +347,7 @@ export default function App() {
         totalKeys: (licenseData || []).length
       });
 
-      // 4. Fetch pricing plans configuration if exists
-      const { data: pricingRow, error: pricingErr } = await supabase
-        .from('settings')
-        .select('data')
-        .eq('id', 'pricing_plans')
-        .maybeSingle();
-
-      if (!pricingErr && pricingRow && pricingRow.data) {
-        const p = pricingRow.data;
-        if (p.monthly) {
-          setMonthlyPrice(p.monthly.price.toString());
-          setMonthlyFeatures(p.monthly.features.join('n'));
-        }
-        if (p.halfYearly) {
-          setHalfYearlyPrice(p.halfYearly.price.toString());
-          setHalfYearlyFeatures(p.halfYearly.features.join('n'));
-        }
-        if (p.yearly) {
-          setYearlyPrice(p.yearly.price.toString());
-          setYearlyFeatures(p.yearly.features.join('n'));
-        }
-      }
-
-      // 5. Fetch global announcement
+      // 4. Fetch global announcement
       const { data: announcementRow, error: annErr } = await supabase
         .from('settings')
         .select('data')
@@ -327,16 +385,12 @@ export default function App() {
         .order('updated_at', { ascending: false });
 
       if (error) {
-        if (error.code === 'P0001' || error.message.includes('does not exist')) {
-          setTicketsErrorMsg('Table support_tickets does not exist yet. Run super_admin_tables.sql.');
-        } else {
-          setTicketsErrorMsg(error.message);
-        }
+        setTicketsErrorMsg(formatSafeError(error, 'Failed to fetch support tickets.'));
       } else {
         setTickets(data || []);
       }
     } catch (err: any) {
-      setTicketsErrorMsg(err.message || 'Failed to fetch tickets');
+      setTicketsErrorMsg(formatSafeError(err, 'Failed to fetch support tickets.'));
     } finally {
       setTicketsLoading(false);
     }
@@ -351,16 +405,12 @@ export default function App() {
         .order('price', { ascending: true });
 
       if (error) {
-        if (error.code === 'P0001' || error.message.includes('does not exist')) {
-          setDbPlansErrorMsg('Table subscription_plans does not exist yet. Run super_admin_tables.sql.');
-        } else {
-          setDbPlansErrorMsg(error.message);
-        }
+        setDbPlansErrorMsg(formatSafeError(error, 'Failed to fetch subscription plans.'));
       } else {
         setDbPlans(data || []);
       }
     } catch (err: any) {
-      setDbPlansErrorMsg(err.message || 'Failed to fetch plans');
+      setDbPlansErrorMsg(formatSafeError(err, 'Failed to fetch subscription plans.'));
     } finally {
       setDbPlansLoading(false);
     }
@@ -375,12 +425,12 @@ export default function App() {
         .order('timestamp', { ascending: false });
 
       if (error) {
-        setAnalyticsErrorMsg(error.message);
+        setAnalyticsErrorMsg(formatSafeError(error, 'Failed to fetch bills for analytics.'));
       } else {
         setAllBills(data || []);
       }
     } catch (err: any) {
-      setAnalyticsErrorMsg(err.message || 'Failed to fetch bills for analytics');
+      setAnalyticsErrorMsg(formatSafeError(err, 'Failed to fetch bills for analytics.'));
     } finally {
       setAnalyticsLoading(false);
     }
@@ -442,7 +492,7 @@ export default function App() {
       showToast('User successfully unblocked!', 'success');
       fetchAdminData();
     } catch (e: any) {
-      showToast(e.message || 'Unblock failed', 'error');
+      showToast(formatSafeError(e, 'Unblock failed'), 'error');
     } finally {
       setUnblockingId(null);
     }
@@ -561,7 +611,7 @@ export default function App() {
       fetchAdminData();
     } catch (err: any) {
       console.error(err);
-      showToast(err.message || 'Failed to unblock/resolve ticket!', 'error');
+      showToast(formatSafeError(err, 'Failed to unblock/resolve ticket!'), 'error');
     }
   };
 
@@ -606,10 +656,11 @@ export default function App() {
       setEditingPlan(null);
 
       // Refresh
-      const { data } = await supabase
+      const { data, error: refreshErr } = await supabase
         .from('subscription_plans')
         .select('*')
         .order('price', { ascending: true });
+      if (refreshErr) throw refreshErr;
       if (data) {
         setDbPlans(data);
 
@@ -627,16 +678,17 @@ export default function App() {
           };
         });
 
-        await supabase.from('settings').upsert({
+        const { error: settingsUpsertErr } = await supabase.from('settings').upsert({
           app_user_id: 'global',
           id: 'pricing_plans',
           data: pricingData,
           updated_at: new Date().toISOString()
         });
+        if (settingsUpsertErr) throw settingsUpsertErr;
       }
     } catch (err: any) {
       console.error(err);
-      showToast(err.message || 'Failed to save plan!', 'error');
+      showToast(formatSafeError(err, 'Failed to save plan!'), 'error');
     } finally {
       setDbPlansLoading(false);
     }
@@ -722,20 +774,27 @@ export default function App() {
         supabase.from('deleted_records').select('*')
       ]);
 
-      if (licErr) console.warn(licErr);
-      if (plansErr) console.warn(plansErr);
-      if (supportErr) console.warn(supportErr);
-      if (settingsErr) console.warn(settingsErr);
-      if (categoriesErr) console.warn(categoriesErr);
-      if (menuItemsErr) console.warn(menuItemsErr);
-      if (billsErr) console.warn(billsErr);
-      if (billItemsErr) console.warn(billItemsErr);
-      if (stockItemsErr) console.warn(stockItemsErr);
-      if (stockTransErr) console.warn(stockTransErr);
-      if (kdsOrdersErr) console.warn(kdsOrdersErr);
-      if (staffRolesErr) console.warn(staffRolesErr);
-      if (staffMembersErr) console.warn(staffMembersErr);
-      if (deletedRecordsErr) console.warn(deletedRecordsErr);
+      const backupQueryErrors = [
+        { table: 'licenses', error: licErr },
+        { table: 'subscription_plans', error: plansErr },
+        { table: 'support_tickets', error: supportErr },
+        { table: 'settings', error: settingsErr },
+        { table: 'categories', error: categoriesErr },
+        { table: 'menu_items', error: menuItemsErr },
+        { table: 'bills', error: billsErr },
+        { table: 'bill_items', error: billItemsErr },
+        { table: 'stock_items', error: stockItemsErr },
+        { table: 'stock_transactions', error: stockTransErr },
+        { table: 'kds_orders', error: kdsOrdersErr },
+        { table: 'staff_roles', error: staffRolesErr },
+        { table: 'staff_members', error: staffMembersErr },
+        { table: 'deleted_records', error: deletedRecordsErr }
+      ].filter(entry => entry.error);
+
+      if (backupQueryErrors.length > 0) {
+        const failedTables = backupQueryErrors.map(entry => entry.table).join(', ');
+        throw new SafeUserError(`Backup aborted: failed to read table(s): ${failedTables}.`);
+      }
 
       const snapshot = {
         timestamp: new Date().toISOString(),
@@ -775,12 +834,16 @@ export default function App() {
 
       const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `siyabill_full_database_backup_${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+      try {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `siyabill_full_database_backup_${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
 
       const totalRecordsCount =
         snapshot.metadata.licensesCount +
@@ -810,19 +873,20 @@ export default function App() {
 
       const updatedRecords = [newRecord, ...backupRecords].slice(0, 20);
 
-      await supabase.from('settings').upsert({
+      const { error: backupLogErr } = await supabase.from('settings').upsert({
         app_user_id: 'global',
         id: 'system_backups',
         data: { records: updatedRecords },
         updated_at: new Date().toISOString()
       });
+      if (backupLogErr) throw backupLogErr;
 
       localStorage.setItem('system_backups', JSON.stringify(updatedRecords));
       setBackupRecords(updatedRecords);
       showToast('🎉 Full database backup created and downloaded successfully!', 'success');
     } catch (err: any) {
       console.error(err);
-      showToast('Failed to create database backup snapshot!', 'error');
+      showToast(formatSafeError(err, 'Failed to create database backup snapshot!'), 'error');
     } finally {
       setBackupsLoading(false);
     }
@@ -837,36 +901,57 @@ export default function App() {
       setBackupsLoading(true);
       try {
         const text = await file.text();
-        const snapshot = JSON.parse(text);
+        const snapshot: unknown = JSON.parse(text);
 
-        // Validate the snapshot schema
-        if (!snapshot.timestamp || !snapshot.tables) {
-          throw new Error("Invalid backup snapshot format. 'timestamp' and 'tables' are required.");
+        // Validate top-level snapshot structure and guard against prototype pollution
+        if (!isPlainObject(snapshot) || Object.getOwnPropertyNames(snapshot).some(k => FORBIDDEN_OBJECT_KEYS.has(k))) {
+          throw new SafeUserError('Invalid backup snapshot format.');
+        }
+        if (typeof snapshot.timestamp !== 'string' || !isPlainObject(snapshot.tables)) {
+          throw new SafeUserError("Invalid backup snapshot format. 'timestamp' and 'tables' are required.");
         }
 
-        const {
-          licenses = [],
-          subscription_plans = [],
-          support_tickets = [],
-          settings = [],
-          settings_global = [],
-          categories = [],
-          menu_items = [],
-          bills = [],
-          bill_items = [],
-          stock_items = [],
-          stock_transactions = [],
-          kds_orders = [],
-          staff_roles = [],
-          staff_members = [],
-          deleted_records = []
-        } = snapshot.tables;
+        const tablesObj = snapshot.tables;
+        const tableKeys = Object.getOwnPropertyNames(tablesObj);
+        if (tableKeys.some(key => FORBIDDEN_OBJECT_KEYS.has(key) || !ALLOWED_RESTORE_TABLES.has(key))) {
+          throw new SafeUserError('Backup rejected: contains unrecognized or disallowed table entries.');
+        }
+
+        const validateTableRows = (tableName: string): Record<string, unknown>[] => {
+          if (!(tableName in tablesObj) || tablesObj[tableName] === undefined) return [];
+          const rows = tablesObj[tableName];
+          if (!Array.isArray(rows)) {
+            throw new SafeUserError(`Invalid backup format: "${tableName}" must be an array.`);
+          }
+          if (rows.length > MAX_BACKUP_ROWS_PER_TABLE) {
+            throw new SafeUserError(`Backup rejected: "${tableName}" exceeds the maximum limit of ${MAX_BACKUP_ROWS_PER_TABLE} rows.`);
+          }
+          for (const row of rows) {
+            if (!isPlainObject(row) || hasUnsafeKeys(row)) {
+              throw new SafeUserError(`Invalid backup format: "${tableName}" contains an invalid row entry.`);
+            }
+          }
+          return rows as Record<string, unknown>[];
+        };
+
+        const licenses = validateTableRows('licenses');
+        const subscription_plans = validateTableRows('subscription_plans');
+        const support_tickets = validateTableRows('support_tickets');
+        const settings = validateTableRows('settings');
+        const settings_global = validateTableRows('settings_global');
+        const categories = validateTableRows('categories');
+        const menu_items = validateTableRows('menu_items');
+        const bills = validateTableRows('bills');
+        const bill_items = validateTableRows('bill_items');
+        const stock_items = validateTableRows('stock_items');
+        const stock_transactions = validateTableRows('stock_transactions');
+        const kds_orders = validateTableRows('kds_orders');
+        const staff_roles = validateTableRows('staff_roles');
+        const staff_members = validateTableRows('staff_members');
+        const deleted_records = validateTableRows('deleted_records');
 
         // Compatibility with older backups
-        let targetSettings = settings || [];
-        if (targetSettings.length === 0 && settings_global.length > 0) {
-          targetSettings = settings_global;
-        }
+        const targetSettings = settings.length > 0 ? settings : settings_global;
 
         // Phase 1 (Independent tables): Restore first to fulfill foreign keys
         const phase1Results = await Promise.all([
@@ -882,7 +967,7 @@ export default function App() {
 
         // Check phase 1 errors
         for (const res of phase1Results) {
-          if (res && res.error) throw new Error(`Phase 1 restore error: ${res.error.message}`);
+          if (res && res.error) throw res.error;
         }
 
         // Phase 2 (Secondary dependent tables)
@@ -895,7 +980,7 @@ export default function App() {
 
         // Check phase 2 errors
         for (const res of phase2Results) {
-          if (res && res.error) throw new Error(`Phase 2 restore error: ${res.error.message}`);
+          if (res && res.error) throw res.error;
         }
 
         // Phase 3 (Tertiary dependent tables)
@@ -906,7 +991,7 @@ export default function App() {
 
         // Check phase 3 errors
         for (const res of phase3Results) {
-          if (res && res.error) throw new Error(`Phase 3 restore error: ${res.error.message}`);
+          if (res && res.error) throw res.error;
         }
 
         // Log Restore Operation in History logs
@@ -922,12 +1007,13 @@ export default function App() {
 
         const updatedRecords = [newRecord, ...backupRecords].slice(0, 20);
 
-        await supabase.from('settings').upsert({
+        const { error: restoreLogErr } = await supabase.from('settings').upsert({
           app_user_id: 'global',
           id: 'system_backups',
           data: { records: updatedRecords },
           updated_at: new Date().toISOString()
         });
+        if (restoreLogErr) throw restoreLogErr;
 
         localStorage.setItem('system_backups', JSON.stringify(updatedRecords));
         setBackupRecords(updatedRecords);
@@ -938,7 +1024,7 @@ export default function App() {
         showToast('🎉 Complete database and registered users restored successfully!', 'success');
       } catch (err: any) {
         console.error(err);
-        showToast(`Restore failed: ${err.message || 'Invalid format'}`, 'error');
+        showToast(formatSafeError(err, 'Restore failed: Invalid backup format or database error.'), 'error');
       } finally {
         setBackupsLoading(false);
         e.target.value = ''; // Reset file input
@@ -994,7 +1080,7 @@ export default function App() {
       const { data, error } = await supabase.auth.signInWithPassword({ email, password });
       if (error) throw error;
 
-      if (data.user?.email?.toLowerCase() !== 'gudduk483@gmail.com') {
+      if (!isSuperAdminUser(data.user)) {
         await supabase.auth.signOut();
         setAuthError('Access Denied: Only verified Super Admin accounts allowed!');
         setAuthLoading(false);
@@ -1004,7 +1090,7 @@ export default function App() {
       setUser(data.user);
       showToast('Welcome back, Super Admin!', 'success');
     } catch (err: any) {
-      setAuthError(err.message || 'Authentication failed!');
+      setAuthError(formatSafeError(err, 'Authentication failed!'));
     } finally {
       setAuthLoading(false);
     }
@@ -1014,43 +1100,6 @@ export default function App() {
     await supabase.auth.signOut();
     setUser(null);
     showToast('Signed out successfully.');
-  };
-
-  const handleSavePricing = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setPricingLoading(true);
-
-    const mPrice = parseFloat(monthlyPrice) || 0;
-    const hyPrice = parseFloat(halfYearlyPrice) || 0;
-    const yPrice = parseFloat(yearlyPrice) || 0;
-
-    const mFeat = monthlyFeatures.split('n').map(f => f.trim()).filter(Boolean);
-    const hyFeat = halfYearlyFeatures.split('n').map(f => f.trim()).filter(Boolean);
-    const yFeat = yearlyFeatures.split('n').map(f => f.trim()).filter(Boolean);
-
-    const newPricingData = {
-      monthly: { price: mPrice, features: mFeat },
-      halfYearly: { price: hyPrice, features: hyFeat },
-      yearly: { price: yPrice, features: yFeat }
-    };
-
-    try {
-      const { error } = await supabase.from('settings').upsert({
-        app_user_id: 'global',
-        id: 'pricing_plans',
-        data: newPricingData,
-        updated_at: new Date().toISOString()
-      });
-
-      if (error) throw error;
-      showToast('Plan prices and features saved successfully!', 'success');
-      fetchAdminData();
-    } catch (err: any) {
-      console.error(err);
-      showToast(err.message || 'Failed to save pricing configurations!', 'error');
-    } finally {
-      setPricingLoading(false);
-    }
   };
 
   const handleGenerateKey = async (e: React.FormEvent) => {
@@ -1096,7 +1145,7 @@ export default function App() {
       fetchAdminData(); // Refresh list
     } catch (err: any) {
       console.error(err);
-      showToast(err.message || 'Failed to save generated license to database!', 'error');
+      showToast(formatSafeError(err, 'Failed to save generated license to database!'), 'error');
     } finally {
       setGenLoading(false);
     }
@@ -1146,7 +1195,7 @@ export default function App() {
       fetchAdminData();
     } catch (err: any) {
       console.error(err);
-      showToast(err.message || 'Failed to manually change subscription plan!', 'error');
+      showToast(formatSafeError(err, 'Failed to manually change subscription plan!'), 'error');
     }
   };
 
@@ -1183,7 +1232,7 @@ export default function App() {
       fetchAdminData();
     } catch (err: any) {
       console.error(err);
-      showToast(err.message || 'Failed to extend trial expiry!', 'error');
+      showToast(formatSafeError(err, 'Failed to extend trial expiry!'), 'error');
     }
   };
 
@@ -1207,7 +1256,7 @@ export default function App() {
       fetchAdminData();
     } catch (err: any) {
       console.error(err);
-      showToast(err.message || 'Failed to suspend outlet!', 'error');
+      showToast(formatSafeError(err, 'Failed to suspend outlet!'), 'error');
     }
   };
 
@@ -1246,7 +1295,7 @@ export default function App() {
       fetchAdminData();
     } catch (err: any) {
       console.error(err);
-      showToast(err.message || 'Failed to revoke license!', 'error');
+      showToast(formatSafeError(err, 'Failed to revoke license!'), 'error');
     }
   };
 
@@ -1272,7 +1321,7 @@ export default function App() {
       showToast('Announced successfully!', 'success');
     } catch (err: any) {
       console.error(err);
-      showToast(err.message || 'Failed to broadcast announcement!', 'error');
+      showToast(formatSafeError(err, 'Failed to broadcast announcement!'), 'error');
     } finally {
       setBroadcastingLoading(false);
     }
@@ -1293,7 +1342,7 @@ export default function App() {
       showToast('Announcement cleared successfully!', 'success');
     } catch (err: any) {
       console.error(err);
-      showToast(err.message || 'Failed to clear announcement!', 'error');
+      showToast(formatSafeError(err, 'Failed to clear announcement!'), 'error');
     } finally {
       setBroadcastingLoading(false);
     }
@@ -1346,7 +1395,7 @@ export default function App() {
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="gudduk483@gmail.com"
+                placeholder="admin@example.com"
                 className="w-full p-3 bg-slate-950 border border-slate-800 rounded-xl focus:outline-none focus:border-indigo-500 text-white font-bold text-sm placeholder-slate-600"
               />
             </div>
@@ -1514,7 +1563,7 @@ export default function App() {
               SA
             </div>
             <div className="min-w-0">
-              <span className="text-[10px] font-black text-slate-400 block tracking-tight truncate">{email}</span>
+              <span className="text-[10px] font-black text-slate-400 block tracking-tight truncate">{user?.email || 'Super Admin'}</span>
               <span className="text-[8px] font-bold text-emerald-400 flex items-center gap-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
                 Authorized Admin
@@ -1669,7 +1718,7 @@ export default function App() {
             </div>
 
             <div className="flex flex-col gap-4 border-t border-slate-800 pt-5">
-              <span className="text-[10px] text-slate-400 font-semibold block text-center truncate">{email}</span>
+              <span className="text-[10px] text-slate-400 font-semibold block text-center truncate">{user?.email || 'Super Admin'}</span>
               <button
                 onClick={handleSignOut}
                 className="w-full py-2.5 bg-slate-855 hover:bg-red-955 hover:text-red-400 hover:border-red-900 rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-all border border-slate-700/50 text-slate-300 animate-pulse"
@@ -1735,7 +1784,7 @@ export default function App() {
 
           <div className="text-[10px] text-slate-500 font-bold bg-slate-900 border border-slate-850 px-3.5 py-1.5 rounded-xl flex items-center gap-2">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-            Super Admin Session: <span className="text-slate-300 font-black font-mono">gudduk483@gmail.com</span>
+            Super Admin Session: <span className="text-slate-300 font-black font-mono">{user?.email || 'Super Admin'}</span>
           </div>
         </header>
 

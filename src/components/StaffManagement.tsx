@@ -286,6 +286,7 @@ export default function StaffManagement() {
       showToast('⚠️ Pop-up blocked! Please allow pop-ups to print attendance register.', 'error');
       return;
     }
+    printWindow.opener = null;
 
     const html = `
       <!DOCTYPE html>

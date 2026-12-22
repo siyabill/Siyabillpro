@@ -124,7 +124,6 @@ export const deductStockForBill = async (billId: string, items: OrderItem[], bil
       // Record exact amount actually deducted from available stock (prevents phantom inflation on cancel)
       const actualDeducted = Math.min(Math.max(0, stockItem.quantity || 0), qtyToDeduct);
 
-      let adjusted = false;
       if (supabase && navigator.onLine) {
         const { error: rpcErr } = await runWithJwtRefresh(() =>
           supabase!.rpc('adjust_stock_quantity', {
@@ -132,10 +131,11 @@ export const deductStockForBill = async (billId: string, items: OrderItem[], bil
             p_delta: -qtyToDeduct
           })
         );
-        if (!rpcErr) adjusted = true;
-      }
-
-      if (!adjusted) {
+        // Never silently fall back to non-atomic client overwrite when the server RPC fails
+        if (rpcErr) {
+          throw new Error(`Failed to deduct stock for item ${stockItem.id}: ${rpcErr.message || String(rpcErr)}`);
+        }
+      } else {
         const newQty = Math.max(0, (stockItem.quantity || 0) - qtyToDeduct);
         await db.stockItems.update(stockItem.id, {
           quantity: newQty,
@@ -184,7 +184,6 @@ export const revertStockForBill = async (billId: string, items: OrderItem[], bil
   if (outTxsByStock.size > 0) {
     for (const [stockItemId, qtyToRevert] of outTxsByStock.entries()) {
       if (!(qtyToRevert > 0)) continue;
-      let adjusted = false;
       if (supabase && navigator.onLine) {
         const { error: rpcErr } = await runWithJwtRefresh(() =>
           supabase!.rpc('adjust_stock_quantity', {
@@ -192,9 +191,11 @@ export const revertStockForBill = async (billId: string, items: OrderItem[], bil
             p_delta: qtyToRevert
           })
         );
-        if (!rpcErr) adjusted = true;
-      }
-      if (!adjusted) {
+        // Never silently fall back to non-atomic client overwrite when the server RPC fails
+        if (rpcErr) {
+          throw new Error(`Failed to revert stock for item ${stockItemId}: ${rpcErr.message || String(rpcErr)}`);
+        }
+      } else {
         const stockItem = await db.stockItems.get(stockItemId);
         if (stockItem) {
           await db.stockItems.update(stockItem.id, {
@@ -224,7 +225,6 @@ export const revertStockForBill = async (billId: string, items: OrderItem[], bil
     if (!Number.isFinite(itemQty) || itemQty <= 0) continue;
 
     const qtyToRevert = itemQty * binding.stockQtyPerUnit;
-    let adjusted = false;
     if (supabase && navigator.onLine) {
       const { error: rpcErr } = await runWithJwtRefresh(() =>
         supabase!.rpc('adjust_stock_quantity', {
@@ -232,9 +232,11 @@ export const revertStockForBill = async (billId: string, items: OrderItem[], bil
           p_delta: qtyToRevert
         })
       );
-      if (!rpcErr) adjusted = true;
-    }
-    if (!adjusted) {
+      // Never silently fall back to non-atomic client overwrite when the server RPC fails
+      if (rpcErr) {
+        throw new Error(`Failed to revert stock for item ${binding.stockItemId}: ${rpcErr.message || String(rpcErr)}`);
+      }
+    } else {
       const stockItem = await db.stockItems.get(binding.stockItemId);
       if (stockItem) {
         await db.stockItems.update(stockItem.id, {

@@ -294,7 +294,7 @@ export default function Customers({ initialSubTab = 'crm' }: CustomersProps = {}
       if (clean.length < 10) continue;
       const personalized = broadcastMessage.replace('{name}', c.name);
       const url = `https://wa.me/91${clean}?text=${encodeURIComponent(personalized)}`;
-      window.open(url, '_blank');
+      window.open(url, '_blank', 'noopener,noreferrer');
       sent++;
       await new Promise(r => setTimeout(r, 450));
     }
@@ -310,6 +310,7 @@ export default function Customers({ initialSubTab = 'crm' }: CustomersProps = {}
       showToast('⚠️ Pop-up blocked! Please allow pop-ups to print directory.', 'error');
       return;
     }
+    printWindow.opener = null;
 
     const html = `
       <!DOCTYPE html>

@@ -37,7 +37,12 @@ class AuthNotifier extends StateNotifier<AuthState> {
     final svc = _ref.read(supabaseServiceProvider);
     final current = svc.currentEmail;
     if (current != null) {
-      state = AuthState(isAuthenticated: true, email: current);
+      if (svc.isSuperAdmin) {
+        state = AuthState(isAuthenticated: true, email: current);
+      } else {
+        svc.signOut().catchError((_) {});
+        state = AuthState(isAuthenticated: false);
+      }
     }
   }
 
@@ -46,16 +51,19 @@ class AuthNotifier extends StateNotifier<AuthState> {
     try {
       final success = await _ref.read(supabaseServiceProvider).signIn(email, password);
       if (success) {
-        state = AuthState(isAuthenticated: true, email: email);
+        state = AuthState(isAuthenticated: true, email: email.trim());
         return true;
       } else {
-        state = state.copyWith(isLoading: false, errorMessage: 'Authentication failed.');
+        state = state.copyWith(
+          isLoading: false,
+          errorMessage: 'Authentication failed. Please check your credentials.',
+        );
         return false;
       }
-    } catch (e) {
+    } catch (_) {
       state = state.copyWith(
         isLoading: false,
-        errorMessage: e.toString().replaceAll('Exception:', '').trim(),
+        errorMessage: 'Authentication failed. Please verify your credentials and admin access.',
       );
       return false;
     }

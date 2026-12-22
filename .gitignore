@@ -18,6 +18,12 @@ New folder/
 *.pfx
 *.p12
 *.key
+*.pem
+*.crt
+*.cer
+*.jks
+siyabill_backup_*.json
+*.local
 
 # Playwright
 playwright-report/

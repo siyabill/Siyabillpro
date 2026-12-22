@@ -35,7 +35,6 @@ export default function PublicOrdering({ restaurantCode, tableId, isOnline }: Pr
   const [activeMobileTab, setActiveMobileTab] = useState<'menu' | 'search' | 'cart' | 'track'>('menu');
 
   const [restaurantName, setRestaurantName] = useState('Siya Bill');
-  const [tenantId, setTenantId] = useState('');
   const [menuItems, setMenuItems] = useState<DBMenuItem[]>([]);
   const [categories, setCategories] = useState<DBCategory[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
@@ -82,60 +81,49 @@ export default function PublicOrdering({ restaurantCode, tableId, isOnline }: Pr
     }
   }, [activeMobileTab]);
 
-  // Realtime order status tracking
+  // Poll order status via non-PII RPC (zero direct table access or Realtime)
   useEffect(() => {
     if (!activeOrderId || !supabase) return;
     const client = supabase;
+    let cancelled = false;
+    let pollInterval: ReturnType<typeof setInterval> | null = null;
+    const TERMINAL_STATUSES = new Set(['delivered', 'rejected', 'cancelled']);
+
+    const stopPolling = () => {
+      if (pollInterval) {
+        clearInterval(pollInterval);
+        pollInterval = null;
+      }
+    };
 
     const fetchOrder = async () => {
-      // Prefer non-PII RPC get_public_order_status when migration is active
+      if (cancelled) return;
       const { data: rpcOrder, error: rpcErr } = await client.rpc('get_public_order_status', {
         p_order_id: activeOrderId
       });
-      if (!rpcErr) {
-        if (rpcOrder) {
-          setTrackedOrder(rpcOrder);
-        } else {
-          setActiveOrderId(null);
-          localStorage.removeItem('lastOnlineOrderId');
-        }
+      if (cancelled) return;
+      if (rpcErr) {
+        console.error('Failed to fetch tracked order:', rpcErr);
         return;
       }
-
-      const { data, error } = await client
-        .from('online_orders')
-        .select('id, status, order_type, est_prep_time, created_at, timestamp')
-        .eq('id', activeOrderId)
-        .maybeSingle();
-
-      if (error) {
-        console.error('Failed to fetch tracked order:', error);
-      } else if (data) {
-        setTrackedOrder(data);
+      if (rpcOrder) {
+        setTrackedOrder(rpcOrder);
+        if (TERMINAL_STATUSES.has(rpcOrder.status)) {
+          stopPolling();
+        }
       } else {
+        stopPolling();
         setActiveOrderId(null);
         localStorage.removeItem('lastOnlineOrderId');
       }
     };
     fetchOrder();
 
-    const pollInterval = setInterval(fetchOrder, 15000);
-    const channel = client
-      .channel(`track_${activeOrderId}`)
-      .on(
-        'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'online_orders', filter: `id=eq.${activeOrderId}` },
-        (payload) => {
-          if (payload.new) {
-            setTrackedOrder(payload.new);
-          }
-        }
-      )
-      .subscribe();
+    pollInterval = setInterval(fetchOrder, 15000);
 
     return () => {
-      clearInterval(pollInterval);
-      client.removeChannel(channel);
+      cancelled = true;
+      stopPolling();
     };
   }, [activeOrderId]);
 
@@ -186,51 +174,23 @@ export default function PublicOrdering({ restaurantCode, tableId, isOnline }: Pr
     }
   };
 
-  // 2. Fetch Menu & Categories
+  // 2. Fetch Menu & Categories strictly via hardened public RPCs
   const loadMenuAndCategories = async () => {
     if (!supabase) return;
     setLoadingMenu(true);
     try {
-      let resolvedTenantId = '';
-      let isDeliveryOn = true;
-      let isTakeawayOn = true;
-
       const { data: pubInfo, error: pubInfoErr } = await supabase.rpc('get_public_restaurant_info', {
         p_restaurant_code: restaurantCode
       });
 
-      if (!pubInfoErr && pubInfo) {
-        resolvedTenantId = pubInfo.app_user_id;
-        setRestaurantName(pubInfo.restaurant_name || 'Restaurant');
-        setTenantId(pubInfo.app_user_id);
-        setRestaurantUpiId(pubInfo.upi_id || '');
-        isDeliveryOn = pubInfo.online_delivery_enabled !== false;
-        isTakeawayOn = pubInfo.online_takeaway_enabled !== false;
-      } else {
-        const { data: profile, error: profileErr } = await supabase
-          .from('restaurant_profile')
-          .select('app_user_id, restaurant_name, upi_id, upi_enabled')
-          .eq('restaurant_code', restaurantCode)
-          .single();
-
-        if (profileErr || !profile) throw profileErr || new Error('Restaurant profile not found');
-
-        resolvedTenantId = profile.app_user_id;
-        setRestaurantName(profile.restaurant_name || 'Restaurant');
-        setTenantId(profile.app_user_id);
-        setRestaurantUpiId(profile.upi_id || '');
-
-        const { data: settingsData } = await supabase
-          .from('restaurant_settings')
-          .select('online_delivery_enabled, online_takeaway_enabled')
-          .eq('app_user_id', profile.app_user_id)
-          .maybeSingle();
-
-        if (settingsData) {
-          isDeliveryOn = settingsData.online_delivery_enabled !== false;
-          isTakeawayOn = settingsData.online_takeaway_enabled !== false;
-        }
+      if (pubInfoErr || !pubInfo) {
+        throw pubInfoErr || new Error('Restaurant info not found');
       }
+
+      setRestaurantName(pubInfo.restaurant_name || 'Restaurant');
+      setRestaurantUpiId(pubInfo.upi_id || '');
+      const isDeliveryOn = pubInfo.online_delivery_enabled !== false;
+      const isTakeawayOn = pubInfo.online_takeaway_enabled !== false;
 
       setOnlineDeliveryEnabled(isDeliveryOn);
       setOnlineTakeawayEnabled(isTakeawayOn);
@@ -240,36 +200,31 @@ export default function PublicOrdering({ restaurantCode, tableId, isOnline }: Pr
         setOrderType('delivery');
       }
 
-      const [menuRes, catRes] = await Promise.all([
-        supabase
-          .from('menu_items')
-          .select('*')
-          .eq('app_user_id', resolvedTenantId)
-          .eq('is_active', true),
-        supabase
-          .from('categories')
-          .select('*')
-          .eq('app_user_id', resolvedTenantId)
-      ]);
+      const { data: menuData, error: menuRpcErr } = await supabase.rpc('get_public_restaurant_menu', {
+        p_restaurant_code: restaurantCode
+      });
 
-      if (menuRes.error) throw menuRes.error;
-      if (catRes.error) throw catRes.error;
+      if (menuRpcErr || !menuData) {
+        throw menuRpcErr || new Error('Failed to load public menu');
+      }
 
-      const parsedMenu: DBMenuItem[] = (menuRes.data || []).map(r => ({
-        id: r.id,
-        name: r.name,
-        price: Number(r.price),
-        category: r.category,
-        isActive: r.is_active,
-        isFavorite: r.is_favorite,
-        variants: r.variants || [],
-        stockItemId: r.data?.stockItemId,
-        stockQtyPerUnit: r.data?.stockQtyPerUnit,
-        dietary: r.data?.dietary,
-        printerTarget: r.printer_target
-      }));
+      const rawItems: any[] = Array.isArray(menuData.menu_items) ? menuData.menu_items : [];
+      const parsedMenu: DBMenuItem[] = rawItems
+        .filter(r => r && r.is_active !== false)
+        .map(r => ({
+          id: r.id,
+          name: r.name,
+          price: Number(r.price),
+          category: r.category,
+          isActive: r.is_active !== false,
+          isFavorite: Boolean(r.is_favorite),
+          variants: r.variants || [],
+          dietary: r.dietary as DBMenuItem['dietary'],
+          printerTarget: r.printer_target as DBMenuItem['printerTarget']
+        }));
 
-      const parsedCats: DBCategory[] = (catRes.data || [])
+      const rawCats: any[] = Array.isArray(menuData.categories) ? menuData.categories : [];
+      const parsedCats: DBCategory[] = rawCats
         .map(r => ({ id: r.id, name: r.name }))
         .filter(c => c.name && c.name.trim() !== ''); // Filter out empty category names
 
@@ -416,20 +371,7 @@ export default function PublicOrdering({ restaurantCode, tableId, isOnline }: Pr
         });
 
         if (rpcErr) {
-          if (rpcErr.code === '42883' || rpcErr.code === 'PGRST202' || String(rpcErr.message || '').includes('create_public_self_order')) {
-            const { error } = await supabase.from('self_orders').insert({
-              app_user_id: tenantId,
-              table_id: tableId,
-              customer_name: customerName,
-              customer_phone: customerPhone,
-              items: orderItemsPayload,
-              status: 'pending',
-              timestamp: Date.now()
-            });
-            if (error) throw error;
-          } else {
-            throw rpcErr;
-          }
+          throw rpcErr;
         }
       } else {
         // Enforce validations for online order types
@@ -444,16 +386,6 @@ export default function PublicOrdering({ restaurantCode, tableId, isOnline }: Pr
           return;
         }
 
-        // Fetch client IP for Supabase RLS rate limit enforcement
-        let clientIp: string | null = null;
-        try {
-          const ipRes = await fetch('https://api.ipify.org?format=json', { signal: AbortSignal.timeout(3000) });
-          const ipData = await ipRes.json();
-          clientIp = ipData.ip || null;
-        } catch {
-          // Non-critical: proceed without IP if fetch fails
-        }
-
         const orderItemsPayload = cart.map(item => ({
           menuItem: {
             id: item.menuItem.id,
@@ -465,7 +397,6 @@ export default function PublicOrdering({ restaurantCode, tableId, isOnline }: Pr
           quantity: item.quantity
         }));
 
-        let createdOrderId: string | null = null;
         const { data: rpcOrder, error: rpcOrderErr } = await supabase.rpc('create_public_online_order', {
           p_restaurant_code: restaurantCode,
           p_customer_name: customerName,
@@ -474,31 +405,15 @@ export default function PublicOrdering({ restaurantCode, tableId, isOnline }: Pr
           p_delivery_address: orderType === 'delivery' ? deliveryAddress.trim() : null,
           p_pickup_time: orderType === 'takeaway' ? pickupTime.trim() : null,
           p_items: orderItemsPayload,
-          p_client_ip: clientIp
+          p_client_ip: null
         });
 
-        if (!rpcOrderErr && rpcOrder?.id) {
-          createdOrderId = rpcOrder.id;
-        } else if (rpcOrderErr && (rpcOrderErr.code === '42883' || rpcOrderErr.code === 'PGRST202' || String(rpcOrderErr.message || '').includes('create_public_online_order'))) {
-          const { data, error } = await supabase.from('online_orders').insert({
-            app_user_id: tenantId,
-            customer_name: customerName,
-            customer_phone: customerPhone,
-            order_type: orderType,
-            delivery_address: orderType === 'delivery' ? deliveryAddress.trim() : null,
-            pickup_time: orderType === 'takeaway' ? pickupTime.trim() : null,
-            payment_method: 'UPI',
-            payment_status: 'pending',
-            client_ip: clientIp,
-            items: orderItemsPayload,
-            status: 'pending',
-            timestamp: Date.now()
-          }).select('id').single();
-
-          if (error) throw error;
-          createdOrderId = data?.id || null;
-        } else if (rpcOrderErr) {
+        if (rpcOrderErr) {
           throw rpcOrderErr;
+        }
+        const createdOrderId: string | null = rpcOrder?.id || null;
+        if (!createdOrderId) {
+          throw new Error('Failed to create order.');
         }
 
         if (createdOrderId) {
@@ -1016,15 +931,24 @@ export default function PublicOrdering({ restaurantCode, tableId, isOnline }: Pr
                       ? 'Your order has been delivered successfully. Enjoy your meal!'
                       : 'Your order is ready! Please collect it from the counter. Enjoy your meal!'}
                   </p>
-                  <div className="mt-1 flex flex-col gap-1 text-[9px] text-emerald-600 font-black uppercase tracking-wider">
-                    <span>📞 {trackedOrder.customer_phone} &nbsp;|&nbsp; 👤 {trackedOrder.customer_name}</span>
-                    {trackedOrder.order_type === 'delivery' && trackedOrder.delivery_address && (
-                      <span>📍 {trackedOrder.delivery_address}</span>
-                    )}
-                  </div>
+                  {(trackedOrder.customer_phone || trackedOrder.customer_name || (trackedOrder.order_type === 'delivery' && trackedOrder.delivery_address)) && (
+                    <div className="mt-1 flex flex-col gap-1 text-[9px] text-emerald-600 font-black uppercase tracking-wider">
+                      {(trackedOrder.customer_phone || trackedOrder.customer_name) && (
+                        <span>
+                          {trackedOrder.customer_phone ? `📞 ${trackedOrder.customer_phone}` : ''}
+                          {trackedOrder.customer_phone && trackedOrder.customer_name ? ' \u00A0|\u00A0 ' : ''}
+                          {trackedOrder.customer_name ? `👤 ${trackedOrder.customer_name}` : ''}
+                        </span>
+                      )}
+                      {trackedOrder.order_type === 'delivery' && trackedOrder.delivery_address && (
+                        <span>📍 {trackedOrder.delivery_address}</span>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* Order Summary */}
+                {Array.isArray(trackedOrder.items) && trackedOrder.items.length > 0 && (
                 <div className="flex flex-col gap-3">
                   <h4 className="text-[10px] font-black uppercase text-gray-455 tracking-wider">Order Summary</h4>
                   <div className="border border-gray-150 rounded-2xl p-4 flex flex-col gap-2.5 bg-white shadow-sm">
@@ -1040,6 +964,7 @@ export default function PublicOrdering({ restaurantCode, tableId, isOnline }: Pr
                     </div>
                   </div>
                 </div>
+                )}
 
                 {/* Payment info */}
                 <div className="bg-blue-50/60 border border-blue-100/60 rounded-2xl p-3.5 flex justify-between items-center text-[10px] font-black">
@@ -1076,6 +1001,7 @@ export default function PublicOrdering({ restaurantCode, tableId, isOnline }: Pr
                 </div>
 
                 {/* Order Summary */}
+                {Array.isArray(trackedOrder.items) && trackedOrder.items.length > 0 && (
                 <div className="flex flex-col gap-3">
                   <h4 className="text-[10px] font-black uppercase text-gray-455 tracking-wider">Rejected Order Items</h4>
                   <div className="border border-gray-150 rounded-2xl p-4 flex flex-col gap-2.5 bg-white shadow-sm">
@@ -1087,6 +1013,7 @@ export default function PublicOrdering({ restaurantCode, tableId, isOnline }: Pr
                     ))}
                   </div>
                 </div>
+                )}
 
                 {/* Try Again button */}
                 <button
@@ -1170,6 +1097,7 @@ export default function PublicOrdering({ restaurantCode, tableId, isOnline }: Pr
                 </div>
 
                 {/* Order Items List details */}
+                {Array.isArray(trackedOrder.items) && trackedOrder.items.length > 0 && (
                 <div className="flex flex-col gap-3">
                   <h4 className="text-[10px] font-black uppercase text-gray-455 tracking-wider">Order Summary</h4>
                   <div className="border border-gray-150 rounded-2xl p-4 flex flex-col gap-2.5 bg-white shadow-sm">
@@ -1185,6 +1113,7 @@ export default function PublicOrdering({ restaurantCode, tableId, isOnline }: Pr
                     </div>
                   </div>
                 </div>
+                )}
               </div>
             )}
           </div>

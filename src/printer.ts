@@ -42,7 +42,11 @@ export class ThermalPrinter {
       .replace(/[–—]/g, '-')
       .replace(/[‘’]/g, "'")
       .replace(/[“”]/g, '"')
-      .replace(/[\x00-\x09\x0B-\x1F\x7F]/g, '');
+      .replace(/[\x00-\x09\x0B-\x1F\x7F\x80-\x9F]/g, '');
+  }
+
+  private static sanitizeSingleLine(text: unknown, currencySymbol = 'Rs'): string {
+    return this.sanitizeEscPos(text, currencySymbol).replace(/[\r\n]+/g, ' ').trim();
   }
 
   private static async writeBtWithTimeout(char: any, chunk: Uint8Array, timeoutMs = 5000): Promise<void> {
@@ -692,7 +696,7 @@ export class ThermalPrinter {
         const t = getBillTranslations(localStorage.getItem('billLanguage') || settings?.billLanguage);
         let receipt = INIT + '\n'; 
         
-        const restaurantName = this.sanitizeEscPos((settings?.restaurantName || 'RESTAURANT POS').toUpperCase());
+        const restaurantName = this.sanitizeSingleLine((settings?.restaurantName || 'RESTAURANT POS').toUpperCase(), t.currency.symbol);
         let formattedName = '';
         const words = restaurantName.split(' ');
         let currentLine = '';
@@ -712,18 +716,18 @@ export class ThermalPrinter {
         if (currentLine) formattedName += currentLine.trim() + '\n';
 
         receipt += CENTER + BOLD_ON + DOUBLE_HW_ON + formattedName + BOLD_OFF + DOUBLE_HEIGHT_OFF;
-        if (settings?.address && settings?.printAddress !== false) receipt += CENTER + `${settings.address}\n`;
-        if (settings?.phone && settings?.printPhone !== false) receipt += CENTER + `Ph: ${settings.phone}\n`;
-        if (settings?.email && settings?.printEmail !== false) receipt += CENTER + `${settings.email}\n`;
-        if (settings?.fssaiNumber && settings?.printFssai !== false) receipt += CENTER + `FSSAI: ${settings.fssaiNumber}\n`;
-        if (settings?.gstNumber && settings?.printGst !== false) receipt += CENTER + `GSTIN: ${settings.gstNumber}\n`;
+        if (settings?.address && settings?.printAddress !== false) receipt += CENTER + `${this.sanitizeEscPos(settings.address, t.currency.symbol)}\n`;
+        if (settings?.phone && settings?.printPhone !== false) receipt += CENTER + `Ph: ${this.sanitizeSingleLine(settings.phone, t.currency.symbol)}\n`;
+        if (settings?.email && settings?.printEmail !== false) receipt += CENTER + `${this.sanitizeSingleLine(settings.email, t.currency.symbol)}\n`;
+        if (settings?.fssaiNumber && settings?.printFssai !== false) receipt += CENTER + `FSSAI: ${this.sanitizeSingleLine(settings.fssaiNumber, t.currency.symbol)}\n`;
+        if (settings?.gstNumber && settings?.printGst !== false) receipt += CENTER + `GSTIN: ${this.sanitizeSingleLine(settings.gstNumber, t.currency.symbol)}\n`;
         
         const separator = '-'.repeat(width) + '\n';
         receipt += separator;
         receipt += LEFT + BOLD_ON + `${t.bill.billNo}: ${billNumber.toString().padStart(6, '0')}\n` + BOLD_OFF;
-        if (customerName) receipt += `${t.bill.customer}: ${this.sanitizeEscPos(customerName, t.currency.symbol)}\n`;
-        if (customerPhone) receipt += `${t.bill.phone}: ${this.sanitizeEscPos(customerPhone, t.currency.symbol)}\n`;
-        receipt += `${t.bill.table}: ${this.sanitizeEscPos(tableId, t.currency.symbol)}\n`;
+        if (customerName) receipt += `${t.bill.customer}: ${this.sanitizeSingleLine(customerName, t.currency.symbol)}\n`;
+        if (customerPhone) receipt += `${t.bill.phone}: ${this.sanitizeSingleLine(customerPhone, t.currency.symbol)}\n`;
+        receipt += `${t.bill.table}: ${this.sanitizeSingleLine(tableId, t.currency.symbol)}\n`;
         const displayDate = billDate ? new Date(billDate) : new Date();
         receipt += `${t.bill.date}: ${displayDate.toLocaleString()}\n`;
         receipt += separator;
@@ -734,7 +738,7 @@ export class ThermalPrinter {
         
         items.forEach(order => {
           if (!order) return;
-          let fullName = this.sanitizeEscPos(order.menuItem?.name || order.name || t.items.unknown, t.currency.symbol);
+          let fullName = this.sanitizeSingleLine(order.menuItem?.name || order.name || t.items.unknown, t.currency.symbol);
           let firstLineName = "";
           let remainingName = "";
 
@@ -762,11 +766,12 @@ export class ThermalPrinter {
         receipt += RIGHT + `${t.totals.subtotal}: ${t.currency.symbol} ${subtotal.toFixed(2)}\n`;
         if (discount > 0) {
           let discLabel = t.totals.discount;
+          const safeRate = discountMeta?.rate !== undefined ? this.sanitizeSingleLine(discountMeta.rate, t.currency.symbol) : '';
           if (discountMeta?.reason) {
-            const safeReason = this.sanitizeEscPos(discountMeta.reason, t.currency.symbol);
-            discLabel = `${safeReason}${discountMeta.type === 'percentage' && discountMeta.rate ? ` (${discountMeta.rate}%)` : discountMeta.type === 'amount' && discountMeta.rate ? ` (Flat ${t.currency.symbol} ${discountMeta.rate})` : ''}`;
-          } else if (discountMeta?.type === 'percentage' && discountMeta.rate) {
-            discLabel = `${t.totals.discount} (${discountMeta.rate}%)`;
+            const safeReason = this.sanitizeSingleLine(discountMeta.reason, t.currency.symbol);
+            discLabel = `${safeReason}${discountMeta.type === 'percentage' && safeRate ? ` (${safeRate}%)` : discountMeta.type === 'amount' && safeRate ? ` (Flat ${t.currency.symbol} ${safeRate})` : ''}`;
+          } else if (discountMeta?.type === 'percentage' && safeRate) {
+            discLabel = `${t.totals.discount} (${safeRate}%)`;
           } else if (discountMeta?.type === 'amount') {
             discLabel = `${t.totals.discount} (Flat)`;
           }
@@ -777,7 +782,7 @@ export class ThermalPrinter {
         }
         receipt += LEFT + separator;
         receipt += CENTER + BOLD_ON + DOUBLE_HEIGHT_ON + `${t.totals.total}: ${t.currency.symbol} ${total.toFixed(2)}\n` + BOLD_OFF + DOUBLE_HEIGHT_OFF;
-        receipt += CENTER + `${t.totals.payment}: ${this.sanitizeEscPos(paymentMethod, t.currency.symbol)}\n`;
+        receipt += CENTER + `${t.totals.payment}: ${this.sanitizeSingleLine(paymentMethod, t.currency.symbol)}\n`;
         receipt += LEFT + separator;
 
         // ── UPI QR Code — Canvas Raster Bitmap (works on ALL thermal printers) ──
@@ -786,8 +791,8 @@ export class ThermalPrinter {
         // This approach bypasses printer-native QR commands (GS ( k) which are
         // unsupported on many cheap/Chinese thermal printers.
         if (settings?.upiEnabled !== false && settings?.printQrCode !== false && settings?.upiId) {
+          const safeUpiId = this.sanitizeSingleLine(settings.upiId, t.currency.symbol);
           try {
-            const safeUpiId = settings.upiId.trim();
             const safeName  = restaurantName.replace(/[&=]/g, '').trim();
             const billRef   = String(billNumber).padStart(6, '0');
             const params    = new URLSearchParams();
@@ -887,7 +892,7 @@ export class ThermalPrinter {
           } catch (qrErr) {
             logger.error('[Printer] QR raster generation failed:', qrErr);
             // Fallback: print UPI ID as plain text
-            receipt += CENTER + `UPI: ${settings.upiId}\n`;
+            receipt += CENTER + `UPI: ${safeUpiId}\n`;
             receipt += separator;
           }
         }
@@ -897,9 +902,10 @@ export class ThermalPrinter {
           if (!msg) {
             msg = `${t.footer.thankYou}\n${t.footer.visitAgain}`;
           }
+          const safeMsg = this.sanitizeEscPos(msg, t.currency.symbol);
           receipt += CENTER + separator;
-          msg.split('\n').forEach((line: string) => {
-             receipt += CENTER + BOLD_ON + `*** ${line} ***\n` + BOLD_OFF;
+          safeMsg.split('\n').forEach((line: string) => {
+             receipt += CENTER + BOLD_ON + `*** ${this.sanitizeSingleLine(line, t.currency.symbol)} ***\n` + BOLD_OFF;
           });
           receipt += CENTER + separator;
         }
@@ -981,11 +987,11 @@ export class ThermalPrinter {
       try {
         const t = getBillTranslations(localStorage.getItem('billLanguage') || settings?.billLanguage);
         let kot = INIT + '\n';
-        kot += CENTER + BOLD_ON + DOUBLE_HEIGHT_ON + `${label} \n` + BOLD_OFF + DOUBLE_HEIGHT_OFF;
+        kot += CENTER + BOLD_ON + DOUBLE_HEIGHT_ON + `${this.sanitizeSingleLine(label, t.currency.symbol)} \n` + BOLD_OFF + DOUBLE_HEIGHT_OFF;
         const separator = '-'.repeat(width) + '\n';
         kot += separator;
-        kot += LEFT + BOLD_ON + `${t.kot.title} No: ${kotNumber}\n` + BOLD_OFF;
-        kot += LEFT + `${t.kot.table}: ${tableId}\n`;
+        kot += LEFT + BOLD_ON + `${t.kot.title} No: ${this.sanitizeSingleLine(kotNumber, t.currency.symbol)}\n` + BOLD_OFF;
+        kot += LEFT + `${t.kot.table}: ${this.sanitizeSingleLine(tableId, t.currency.symbol)}\n`;
         kot += `Time: ${new Date().toLocaleTimeString()}\n`;
         kot += separator;
 
@@ -994,7 +1000,7 @@ export class ThermalPrinter {
 
         items.forEach(order => {
           if (!order) return;
-          let fullName = this.sanitizeEscPos(order.menuItem?.name || order.name || t.items.unknown, t.currency.symbol);
+          let fullName = this.sanitizeSingleLine(order.menuItem?.name || order.name || t.items.unknown, t.currency.symbol);
           let firstLineName = '';
           let remainingName = '';
 
@@ -1099,8 +1105,8 @@ export class ThermalPrinter {
         kot += CENTER + BOLD_ON + DOUBLE_HW_ON + `${t.kot.title} CANCELLED\n` + BOLD_OFF + DOUBLE_HEIGHT_OFF;
         const separator = '-'.repeat(width) + '\n';
         kot += separator;
-        kot += LEFT + BOLD_ON + `${t.kot.title} No: ${kotNumber} [CANCEL]\n` + BOLD_OFF;
-        kot += LEFT + `${t.kot.table}: ${tableId}\n`;
+        kot += LEFT + BOLD_ON + `${t.kot.title} No: ${this.sanitizeSingleLine(kotNumber, t.currency.symbol)} [CANCEL]\n` + BOLD_OFF;
+        kot += LEFT + `${t.kot.table}: ${this.sanitizeSingleLine(tableId, t.currency.symbol)}\n`;
         kot += `Time: ${new Date().toLocaleTimeString()}\n`;
         kot += separator;
 
@@ -1109,7 +1115,7 @@ export class ThermalPrinter {
 
         items.forEach(order => {
           if (!order) return;
-          let fullName = this.sanitizeEscPos(order.menuItem?.name || order.name || t.items.unknown, t.currency.symbol);
+          let fullName = this.sanitizeSingleLine(order.menuItem?.name || order.name || t.items.unknown, t.currency.symbol);
           let firstLineName = '';
           let remainingName = '';
 
@@ -1176,7 +1182,7 @@ export class ThermalPrinter {
       try {
         let report = INIT + '\n';
         
-        const restaurantName = this.sanitizeEscPos((settings?.restaurantName || 'RESTAURANT POS').toUpperCase());
+        const restaurantName = this.sanitizeSingleLine((settings?.restaurantName || 'RESTAURANT POS').toUpperCase());
         report += CENTER + BOLD_ON + DOUBLE_HEIGHT_ON + 'DAILY CLOSING\n' + BOLD_OFF + DOUBLE_HEIGHT_OFF;
         report += CENTER + BOLD_ON + 'REPORT\n' + BOLD_OFF;
         report += CENTER + `${restaurantName}\n`;
@@ -1184,7 +1190,7 @@ export class ThermalPrinter {
         const separator = '-'.repeat(width) + '\n';
         report += separator;
         
-        report += LEFT + BOLD_ON + `Date: ${closingData.date}\n` + BOLD_OFF;
+        report += LEFT + BOLD_ON + `Date: ${this.sanitizeSingleLine(closingData.date)}\n` + BOLD_OFF;
         report += `Printed At: ${new Date().toLocaleTimeString()}\n`;
         report += separator;
         
@@ -1260,16 +1266,16 @@ export class ThermalPrinter {
 
       try {
         let report = INIT + '\n';
-        const restaurantName = this.sanitizeEscPos((settings?.restaurantName || 'RESTAURANT POS').toUpperCase());
+        const restaurantName = this.sanitizeSingleLine((settings?.restaurantName || 'RESTAURANT POS').toUpperCase());
         report += CENTER + BOLD_ON + DOUBLE_HEIGHT_ON + 'COUNTER CASH & COIN\n' + BOLD_OFF + DOUBLE_HEIGHT_OFF;
         report += CENTER + BOLD_ON + 'CLOSING SLIP\n' + BOLD_OFF;
         report += CENTER + `${restaurantName}\n`;
 
         const separator = '-'.repeat(width) + '\n';
         report += separator;
-        report += LEFT + BOLD_ON + `Date: ${data.date}\n` + BOLD_OFF;
+        report += LEFT + BOLD_ON + `Date: ${this.sanitizeSingleLine(data.date)}\n` + BOLD_OFF;
         if (data.cashierName) {
-          report += LEFT + `Cashier: ${this.sanitizeEscPos(data.cashierName)}\n`;
+          report += LEFT + `Cashier: ${this.sanitizeSingleLine(data.cashierName)}\n`;
         }
         report += `Time: ${new Date(data.timestamp || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true })}\n`;
         report += separator;
@@ -1378,11 +1384,11 @@ export class ThermalPrinter {
       try {
         let print = INIT + '\n';
         print += CENTER + BOLD_ON + DOUBLE_HEIGHT_ON + 'KHATA STATEMENT\n' + BOLD_OFF + DOUBLE_HEIGHT_OFF;
-        print += CENTER + `${(settings?.restaurantName || 'RESTAURANT POS').toUpperCase()}\n`;
+        print += CENTER + `${this.sanitizeSingleLine((settings?.restaurantName || 'RESTAURANT POS').toUpperCase())}\n`;
         const separator = '-'.repeat(width) + '\n';
         print += separator;
-        print += LEFT + `Customer: ${customer.name}\n`;
-        print += `Phone   : ${customer.phone}\n`;
+        print += LEFT + `Customer: ${this.sanitizeSingleLine(customer.name)}\n`;
+        print += `Phone   : ${this.sanitizeSingleLine(customer.phone)}\n`;
         print += `Date    : ${new Date().toLocaleDateString()}\n`;
         print += separator;
         
@@ -1512,7 +1518,7 @@ export class ThermalPrinter {
         const separator = '-'.repeat(width) + '\n';
         const doubleSeparator = '='.repeat(width) + '\n';
 
-        const restaurantName = this.sanitizeEscPos((settings?.restaurantName || 'RESTAURANT POS').toUpperCase());
+        const restaurantName = this.sanitizeSingleLine((settings?.restaurantName || 'RESTAURANT POS').toUpperCase());
         let formattedName = '';
         const words = restaurantName.split(' ');
         let currentLine = '';
@@ -1532,11 +1538,11 @@ export class ThermalPrinter {
         if (currentLine) formattedName += currentLine.trim() + '\n';
 
         slip += CENTER + BOLD_ON + DOUBLE_HW_ON + formattedName + BOLD_OFF + DOUBLE_HEIGHT_OFF;
-        if (settings?.address && settings?.printAddress !== false) slip += CENTER + `${settings.address}\n`;
-        if (settings?.phone && settings?.printPhone !== false) slip += CENTER + `Ph: ${settings.phone}\n`;
-        if (settings?.email && settings?.printEmail !== false) slip += CENTER + `${settings.email}\n`;
-        if (settings?.fssaiNumber && settings?.printFssai !== false) slip += CENTER + `FSSAI: ${settings.fssaiNumber}\n`;
-        if (settings?.gstNumber && settings?.printGst !== false) slip += CENTER + `GSTIN: ${settings.gstNumber}\n`;
+        if (settings?.address && settings?.printAddress !== false) slip += CENTER + `${this.sanitizeEscPos(settings.address)}\n`;
+        if (settings?.phone && settings?.printPhone !== false) slip += CENTER + `Ph: ${this.sanitizeSingleLine(settings.phone)}\n`;
+        if (settings?.email && settings?.printEmail !== false) slip += CENTER + `${this.sanitizeSingleLine(settings.email)}\n`;
+        if (settings?.fssaiNumber && settings?.printFssai !== false) slip += CENTER + `FSSAI: ${this.sanitizeSingleLine(settings.fssaiNumber)}\n`;
+        if (settings?.gstNumber && settings?.printGst !== false) slip += CENTER + `GSTIN: ${this.sanitizeSingleLine(settings.gstNumber)}\n`;
 
         slip += separator;
 
@@ -1546,20 +1552,20 @@ export class ThermalPrinter {
         slip += separator;
 
         slip += BOLD_ON + `Customer Details:` + BOLD_OFF + '\n';
-        slip += `Name : ${order.customerName}\n`;
-        slip += `Phone: ${order.customerPhone}\n`;
+        slip += `Name : ${this.sanitizeSingleLine(order.customerName)}\n`;
+        slip += `Phone: ${this.sanitizeSingleLine(order.customerPhone)}\n`;
 
         if (order.orderType === 'delivery') {
-          slip += `Addr : ${order.deliveryAddress}\n`;
+          slip += `Addr : ${this.sanitizeEscPos(order.deliveryAddress)}\n`;
         } else {
-          slip += `Pickup Time: ${order.pickupTime}\n`;
+          slip += `Pickup Time: ${this.sanitizeSingleLine(order.pickupTime)}\n`;
         }
         slip += separator;
 
         slip += BOLD_ON + `Order Items:` + BOLD_OFF + '\n';
         let subtotal = 0;
         for (const item of order.items) {
-          const name = this.sanitizeEscPos(item.menuItem?.name || item.name || 'Item');
+          const name = this.sanitizeSingleLine(item.menuItem?.name || item.name || 'Item');
           const qty = item.quantity;
           const price = item.menuItem?.price || item.price || 0;
           const lineTotal = price * qty;

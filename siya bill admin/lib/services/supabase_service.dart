@@ -247,20 +247,88 @@ class SupabaseService {
     }
   }
 
-  // --- 1. Auth operations & email verification gate ---
+  static const int _maxRestoreRowsPerTable = 25000;
+  static const Set<String> _forbiddenKeys = {'__proto__', 'constructor', 'prototype'};
+
+  bool _isSuperAdminUser(User? user) {
+    if (user == null) return false;
+    final role = user.appMetadata['role'];
+    final emailConfirmedAt = user.emailConfirmedAt;
+    return role == 'superadmin' &&
+        emailConfirmedAt != null &&
+        emailConfirmedAt.isNotEmpty;
+  }
+
+  bool get isSuperAdmin {
+    if (_useMock) {
+      return kDebugMode && _mockUserEmail != null;
+    }
+    try {
+      return _isSuperAdminUser(Supabase.instance.client.auth.currentUser);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  bool _hasUnsafeKey(dynamic value, [int depth = 0]) {
+    if (depth > 20) return true;
+    if (value is Map) {
+      for (final entry in value.entries) {
+        final key = entry.key.toString();
+        if (_forbiddenKeys.contains(key)) return true;
+        if (_hasUnsafeKey(entry.value, depth + 1)) return true;
+      }
+    } else if (value is List) {
+      for (final item in value) {
+        if (_hasUnsafeKey(item, depth + 1)) return true;
+      }
+    }
+    return false;
+  }
+
+  List<Map<String, dynamic>> _extractValidatedTableRows(
+    Map<String, dynamic> backup,
+    String tableName,
+  ) {
+    if (!backup.containsKey(tableName)) {
+      return const [];
+    }
+    final raw = backup[tableName];
+    if (raw is! List<dynamic>) {
+      throw Exception('Invalid backup format: "$tableName" must be a list.');
+    }
+    if (raw.length > _maxRestoreRowsPerTable) {
+      throw Exception(
+        'Backup rejected: "$tableName" exceeds the maximum allowed row count ($_maxRestoreRowsPerTable).',
+      );
+    }
+    final rows = <Map<String, dynamic>>[];
+    for (final item in raw) {
+      if (item is! Map<String, dynamic> || _hasUnsafeKey(item)) {
+        throw Exception('Invalid backup format: "$tableName" contains an invalid row entry.');
+      }
+      rows.add(item);
+    }
+    return rows;
+  }
+
+  // --- 1. Auth operations & superadmin role verification gate ---
 
   Future<bool> signIn(String email, String password) async {
     final cleanEmail = email.trim().toLowerCase();
     
     if (_useMock) {
+      if (!kDebugMode) {
+        throw Exception('Offline mock login is disabled in release builds.');
+      }
       await Future.delayed(const Duration(milliseconds: 600));
       if (cleanEmail == AppConstants.adminEmail && password == 'admin123') {
         _mockUserEmail = cleanEmail;
         return true;
       } else if (cleanEmail == AppConstants.adminEmail) {
-        throw Exception('Incorrect password. (For offline testing use: admin123)');
+        throw Exception('Incorrect password.');
       } else {
-        throw Exception('Access Denied: Only authorized email ${AppConstants.adminEmail} can access.');
+        throw Exception('Access Denied: Unauthorized account.');
       }
     } else {
       final response = await Supabase.instance.client.auth.signInWithPassword(
@@ -268,11 +336,11 @@ class SupabaseService {
         password: password,
       );
       if (response.user != null) {
-        if (response.user!.email?.toLowerCase() == AppConstants.adminEmail) {
+        if (_isSuperAdminUser(response.user)) {
           return true;
         } else {
           await Supabase.instance.client.auth.signOut();
-          throw Exception('Access Denied: Non-Admin account. Gated for ${AppConstants.adminEmail}');
+          throw Exception('Access Denied: Super Admin privileges required.');
         }
       }
       return false;
@@ -427,6 +495,7 @@ class SupabaseService {
       final status = await Supabase.instance.client
           .from('restaurant_profile')
           .select('subscription_status')
+          .eq('app_user_id', appUserId)
           .eq('id', outletId)
           .single();
       final currentStatus = status['subscription_status'] as String? ?? 'trial';
@@ -1061,6 +1130,15 @@ class SupabaseService {
   }
 
   Future<void> executeCascadingRestoration(Map<String, dynamic> backup) async {
+    final subscriptionPlans = _extractValidatedTableRows(backup, 'subscription_plans');
+    final settings = _extractValidatedTableRows(backup, 'settings');
+    final restaurantProfiles = _extractValidatedTableRows(backup, 'restaurant_profile');
+    final restaurantSettings = _extractValidatedTableRows(backup, 'restaurant_settings');
+    final licenses = _extractValidatedTableRows(backup, 'licenses');
+    final supportTickets = _extractValidatedTableRows(backup, 'support_tickets');
+    final userRateViolations = _extractValidatedTableRows(backup, 'user_rate_violations');
+    final bills = _extractValidatedTableRows(backup, 'bills');
+
     if (_useMock) {
       await Future.delayed(const Duration(seconds: 1));
       // Basic format validation
@@ -1071,57 +1149,33 @@ class SupabaseService {
     } else {
       // STRICT 3-Phase Cascading sequential compilation
       // PHASE 1: Independent Tables Configuration (Settings, plans)
-      if (backup.containsKey('subscription_plans')) {
-        final list = backup['subscription_plans'] as List;
-        for (var p in list) {
-          await Supabase.instance.client.from('subscription_plans').upsert(p);
-        }
+      for (final p in subscriptionPlans) {
+        await Supabase.instance.client.from('subscription_plans').upsert(p);
       }
-      if (backup.containsKey('settings')) {
-        final list = backup['settings'] as List;
-        for (var s in list) {
-          await Supabase.instance.client.from('settings').upsert(s);
-        }
+      for (final s in settings) {
+        await Supabase.instance.client.from('settings').upsert(s);
       }
 
       // PHASE 2: Core Store Operations profiles
-      if (backup.containsKey('restaurant_profile')) {
-        final list = backup['restaurant_profile'] as List;
-        for (var p in list) {
-          await Supabase.instance.client.from('restaurant_profile').upsert(p);
-        }
+      for (final p in restaurantProfiles) {
+        await Supabase.instance.client.from('restaurant_profile').upsert(p);
       }
-      if (backup.containsKey('restaurant_settings')) {
-        final list = backup['restaurant_settings'] as List;
-        for (var s in list) {
-          await Supabase.instance.client.from('restaurant_settings').upsert(s);
-        }
+      for (final s in restaurantSettings) {
+        await Supabase.instance.client.from('restaurant_settings').upsert(s);
       }
 
       // PHASE 3: Line items logs and detailed records
-      if (backup.containsKey('licenses')) {
-        final list = backup['licenses'] as List;
-        for (var l in list) {
-          await Supabase.instance.client.from('licenses').upsert(l);
-        }
+      for (final l in licenses) {
+        await Supabase.instance.client.from('licenses').upsert(l);
       }
-      if (backup.containsKey('support_tickets')) {
-        final list = backup['support_tickets'] as List;
-        for (var t in list) {
-          await Supabase.instance.client.from('support_tickets').upsert(t);
-        }
+      for (final t in supportTickets) {
+        await Supabase.instance.client.from('support_tickets').upsert(t);
       }
-      if (backup.containsKey('user_rate_violations')) {
-        final list = backup['user_rate_violations'] as List;
-        for (var v in list) {
-          await Supabase.instance.client.from('user_rate_violations').upsert(v);
-        }
+      for (final v in userRateViolations) {
+        await Supabase.instance.client.from('user_rate_violations').upsert(v);
       }
-      if (backup.containsKey('bills')) {
-        final list = backup['bills'] as List;
-        for (var b in list) {
-          await Supabase.instance.client.from('bills').upsert(b);
-        }
+      for (final b in bills) {
+        await Supabase.instance.client.from('bills').upsert(b);
       }
     }
   }

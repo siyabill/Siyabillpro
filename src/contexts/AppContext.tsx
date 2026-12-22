@@ -23,6 +23,37 @@ interface AppContextType {
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
+function clearUserPiiFromLocalStorage(): void {
+  try {
+    const exactKeys = [
+      'activeUserId',
+      'activeUserEmail',
+      'quick_billing_customer_name',
+      'quick_billing_customer_phone',
+      'lastOnlineOrderId',
+    ];
+    for (const key of exactKeys) {
+      localStorage.removeItem(key);
+    }
+    const prefixKeys: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (
+        key &&
+        (key.startsWith('table_active_cart_') ||
+          key.startsWith('table_discount_meta_') ||
+          key.startsWith('loginAttempts_') ||
+          key.startsWith('last_sync_'))
+      ) {
+        prefixKeys.push(key);
+      }
+    }
+    for (const key of prefixKeys) {
+      localStorage.removeItem(key);
+    }
+  } catch {}
+}
+
 // ── Cart Dexie helpers with AES-GCM Encryption ─────────────────────────────
 
 async function loadCartFromDexie(userId: string): Promise<OrderItem[]> {
@@ -185,10 +216,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             setIsRecoveryMode(true);
           }
         } else if (event === 'SIGNED_OUT') {
-          try {
-            localStorage.removeItem('activeUserId');
-            localStorage.removeItem('activeUserEmail');
-          } catch {}
+          clearUserPiiFromLocalStorage();
           setCartLoaded(false);
           setCart([]);
           setUser(null);
@@ -257,10 +285,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         await supabase.auth.signOut();
       }
       await cleanupRealtime();
-      try {
-        localStorage.removeItem('activeUserId');
-        localStorage.removeItem('activeUserEmail');
-      } catch {}
+      clearUserPiiFromLocalStorage();
 
       // Clear all local database tables on logout to prevent cache leaks
       await clearAllLocalTables();

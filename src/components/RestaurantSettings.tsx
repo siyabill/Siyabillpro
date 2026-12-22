@@ -43,6 +43,25 @@ import { usePremium } from '../hooks/usePremium';
 import { useApp } from '../contexts/AppContext';
 import { supabase } from '../supabase';
 import { syncFestivalDiscountToServer, fetchFestivalDiscountFromServer } from '../utils/festivalCloudSync';
+import { escapeHtml } from '../utils/escapeHtml';
+
+const sanitizeReleaseNotes = (notes: string | any[] | undefined): string => {
+  const raw = typeof notes === 'string'
+    ? notes
+    : Array.isArray(notes)
+      ? notes.map(n => (typeof n === 'string' ? n : n?.note || '')).join('\n')
+      : '';
+  if (!raw) return '';
+  const withNewlines = raw
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|h[1-6])>/gi, '\n');
+  try {
+    const parsed = new DOMParser().parseFromString(withNewlines, 'text/html');
+    return (parsed.body.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
+  } catch {
+    return withNewlines.replace(/<[^>]*>/g, '').replace(/\n{3,}/g, '\n\n').trim();
+  }
+};
 
 // Access securely exposed electronAPI from preload script
 const electronAPI = (window as any).electronAPI;
@@ -88,9 +107,10 @@ const getPublicOrderingUrl = (restaurantCode: string | undefined, tableId?: stri
   if (baseOrigin.startsWith('app://') || baseOrigin.startsWith('file://') || baseOrigin.includes('localhost')) {
     baseOrigin = siteUrl || baseOrigin;
   }
-  return tableId 
-    ? `${baseOrigin}/?r=${restaurantCode}&t=${tableId}`
-    : `${baseOrigin}/?r=${restaurantCode}`;
+  const encodedCode = encodeURIComponent(restaurantCode);
+  return tableId !== undefined && tableId !== ''
+    ? `${baseOrigin}/?r=${encodedCode}&t=${encodeURIComponent(String(tableId))}`
+    : `${baseOrigin}/?r=${encodedCode}`;
 };
 
 export default function RestaurantSettings() {
@@ -284,7 +304,13 @@ export default function RestaurantSettings() {
     if (!existingRequest || !supabase) return;
     setCancelReqLoading(true);
     try {
-      const { error } = await supabase.from('account_requests').update({ status: 'cancelled' }).eq('id', existingRequest.id);
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) throw new Error('Not authenticated');
+      const { error } = await supabase
+        .from('account_requests')
+        .update({ status: 'cancelled' })
+        .eq('id', existingRequest.id)
+        .eq('app_user_id', user.id);
       if (error) throw error;
       showToast('Request cancelled successfully.', 'success');
       setExistingRequest(null);
@@ -425,8 +451,8 @@ export default function RestaurantSettings() {
 
   const handlePasswordChange = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!passwordData.newPassword || passwordData.newPassword.length < 6) {
-      showToast('Password must be at least 6 characters!', 'error');
+    if (!passwordData.newPassword || passwordData.newPassword.length < 8) {
+      showToast('Password must be at least 8 characters!', 'error');
       return;
     }
     if (passwordData.newPassword !== passwordData.confirmPassword) {
@@ -550,26 +576,26 @@ export default function RestaurantSettings() {
     if (!electronAPI) return;
 
     electronAPI.onUpdateChecking(() => setUpdateStatus(prev => ({ ...prev, type: 'checking', message: 'Checking for updates...' })));
-    electronAPI.onUpdateAvailable((_: any, info: any) => setUpdateStatus(prev => ({ 
+    electronAPI.onUpdateAvailable((info: any) => setUpdateStatus(prev => ({ 
       ...prev, 
       type: 'available', 
-      message: `Update v${info.version} available. Downloading...`,
-      releaseNotes: info.releaseNotes
+      message: `Update v${info?.version} available. Downloading...`,
+      releaseNotes: info?.releaseNotes
     })));
     electronAPI.onUpdateNotAvailable(() => setUpdateStatus(prev => ({ ...prev, type: 'not-available', message: 'App is up to date.' })));
-    electronAPI.onUpdateDownloadProgress((_: any, progress: any) => setUpdateStatus(prev => ({ 
+    electronAPI.onUpdateDownloadProgress((progress: any) => setUpdateStatus(prev => ({ 
       ...prev,
       type: 'downloading', 
-      message: `Downloading: ${Math.round(progress.percent)}%`,
-      progress: progress.percent 
+      message: `Downloading: ${Math.round(progress?.percent || 0)}%`,
+      progress: progress?.percent || 0
     })));
-    electronAPI.onUpdateDownloaded((_: any, info: any) => setUpdateStatus(prev => ({ 
+    electronAPI.onUpdateDownloaded((info: any) => setUpdateStatus(prev => ({ 
       ...prev,
       type: 'downloaded', 
-      message: `Version ${info.version} downloaded. Restart to apply.`,
-      releaseNotes: info.releaseNotes || prev.releaseNotes
+      message: `Version ${info?.version} downloaded. Restart to apply.`,
+      releaseNotes: info?.releaseNotes || prev.releaseNotes
     })));
-    electronAPI.onUpdateError((_: any, err: string) => setUpdateStatus(prev => ({ ...prev, type: 'error', message: `Update Error: ${err}` })));
+    electronAPI.onUpdateError((err: string) => setUpdateStatus(prev => ({ ...prev, type: 'error', message: `Update Error: ${err}` })));
 
     return () => {
       ['update-checking', 'update-available', 'update-not-available', 'update-download-progress', 'update-downloaded', 'update-error'].forEach(channel => {
@@ -605,11 +631,17 @@ export default function RestaurantSettings() {
       
       const printWindow = window.open('', '_blank');
       if (!printWindow) return;
+      printWindow.opener = null;
+
+      const safeTableId = escapeHtml(String(tableId));
+      const safeRestaurantName = escapeHtml((globalSettings?.restaurantName || 'SIYA BILL').toUpperCase());
+      const safeOrderUrl = escapeHtml(orderUrl);
+      const safeQrDataUrl = escapeHtml(qrDataUrl);
 
       printWindow.document.write(`
         <html>
           <head>
-            <title>Print QR Code - Table ${tableId}</title>
+            <title>Print QR Code - Table ${safeTableId}</title>
             <style>
               body {
                 font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
@@ -667,13 +699,13 @@ export default function RestaurantSettings() {
           </head>
           <body>
             <div class="card">
-              <h1>${(globalSettings?.restaurantName || 'SIYA BILL').toUpperCase()}</h1>
-              <div class="sub">Table ${tableId}</div>
+              <h1>${safeRestaurantName}</h1>
+              <div class="sub">Table ${safeTableId}</div>
               <div class="qr-container">
-                <img src="${qrDataUrl}" width="200" height="200" alt="QR Code" />
+                <img src="${safeQrDataUrl}" width="200" height="200" alt="QR Code" />
               </div>
               <div class="instructions">Scan QR Code to Order Online</div>
-              <div class="url">${orderUrl}</div>
+              <div class="url">${safeOrderUrl}</div>
             </div>
             <script>
               setTimeout(() => { window.print(); window.close(); }, 500);
@@ -1315,7 +1347,7 @@ export default function RestaurantSettings() {
                         value={passwordData.newPassword} 
                         onChange={e => setPasswordData({...passwordData, newPassword: e.target.value})} 
                         className="px-4 py-2.5 rounded-xl border border-gray-200 dark:border-slate-700 focus:outline-none focus:border-orange-500 text-sm font-bold bg-white dark:bg-slate-800 text-gray-800 dark:text-slate-200 transition-colors" 
-                        placeholder="Minimum 6 characters" 
+                        placeholder="Minimum 8 characters" 
                       />
                     </div>
                     
@@ -2132,16 +2164,9 @@ export default function RestaurantSettings() {
                     {updateStatus.releaseNotes && (
                       <div className="mt-3.5 p-4 bg-white dark:bg-[#0b0f19] rounded-2xl border border-gray-150 dark:border-slate-800/80 max-h-40 overflow-y-auto shadow-inner">
                         <p className="text-[9px] font-black uppercase text-gray-400 dark:text-slate-500 mb-2 tracking-wider leading-none">Patch Notes</p>
-                        <div 
-                          className="text-[10px] text-gray-600 dark:text-slate-350 leading-relaxed font-semibold"
-                          dangerouslySetInnerHTML={{ 
-                            __html: typeof updateStatus.releaseNotes === 'string' 
-                              ? updateStatus.releaseNotes 
-                              : Array.isArray(updateStatus.releaseNotes) 
-                                ? updateStatus.releaseNotes.map(n => typeof n === 'string' ? n : n.note).join('<br/>') 
-                                : '' 
-                          }}
-                        />
+                        <div className="text-[10px] text-gray-600 dark:text-slate-350 leading-relaxed font-semibold whitespace-pre-line">
+                          {sanitizeReleaseNotes(updateStatus.releaseNotes)}
+                        </div>
                       </div>
                     )}
 

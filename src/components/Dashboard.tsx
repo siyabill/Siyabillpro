@@ -586,8 +586,8 @@ export default function Dashboard() {
          
          <div style="font-size: 10px; text-align: right; line-height: 1.5; ${isCancelled ? 'color: #888;' : ''}">
             Subtotal: Rs ${bill.subtotal.toFixed(2)}<br>
-            ${(bill.discount && bill.discount > 0) ? `${escapeHtml(bill.discountReason || (bill.discountType === 'percentage' && bill.discountRate ? `Discount (${bill.discountRate}%)` : bill.discountType === 'amount' ? `Discount (Flat)` : 'Discount'))}: -Rs ${bill.discount.toFixed(2)}<br>` : ''}
-            GST (${globalSettings?.gstPercentage || 5}%): Rs ${bill.tax.toFixed(2)}
+            ${(bill.discount && bill.discount > 0) ? `${escapeHtml(bill.discountReason || (bill.discountType === 'percentage' && bill.discountRate ? `Discount (${Number(bill.discountRate) || 0}%)` : bill.discountType === 'amount' ? `Discount (Flat)` : 'Discount'))}: -Rs ${bill.discount.toFixed(2)}<br>` : ''}
+            GST (${escapeHtml(String(globalSettings?.gstPercentage || 5))}%): Rs ${bill.tax.toFixed(2)}
          </div>
          
          <div style="border-top: 1px dashed #000; margin: 5px 0;"></div>

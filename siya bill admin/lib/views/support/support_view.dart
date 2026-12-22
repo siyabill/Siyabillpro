@@ -55,7 +55,18 @@ class _SupportViewState extends ConsumerState<SupportView> {
     }
   }
 
-  void _quickUnblockAndResolve(String appUserId) async {
+  void _quickUnblockAndResolve(String? appUserId) async {
+    if (appUserId == null || appUserId.trim().isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Cannot unblock user: missing user ID on this ticket.'),
+            backgroundColor: AppTheme.error,
+          ),
+        );
+      }
+      return;
+    }
     if (_selectedTicketId != null) {
       showDialog(
         context: context,
@@ -359,7 +370,18 @@ class _SupportViewState extends ConsumerState<SupportView> {
                 children: [
                   if (isUnblockRequest)
                     ElevatedButton(
-                      onPressed: () => _quickUnblockAndResolve(ticket.appUserId ?? ticket.id),
+                      onPressed: () {
+                        if (ticket.appUserId == null || ticket.appUserId!.isEmpty) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Cannot unblock user: missing user ID on this ticket.'),
+                              backgroundColor: AppTheme.error,
+                            ),
+                          );
+                          return;
+                        }
+                        _quickUnblockAndResolve(ticket.appUserId!);
+                      },
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AppTheme.secondary,
                         minimumSize: const Size(100, 32),

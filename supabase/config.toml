@@ -1,0 +1,4 @@
+project_id = "zqatplurzspvszsnnwvn"
+
+[functions.sign-license]
+verify_jwt = true

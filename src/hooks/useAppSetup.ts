@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { db, initDb, setupRealtime, addSyncStatusListener, getSyncStatus, processPrintQueue } from '../db';
+import { initDb, setupRealtime, addSyncStatusListener, getSyncStatus, processPrintQueue, pullTable, localDb, notifyGlobalChange } from '../db';
 import { supabase } from '../supabase';
 import { ThermalPrinter } from '../printer';
 import { useApp } from '../contexts/AppContext';
@@ -40,6 +40,21 @@ export function useAppSetup() {
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(getSyncStatus());
   const [printerToast, setPrinterToast] = useState<PrinterToast>({ show: false, type: 'connected', message: '' });
   const printerToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const trialPullDoneRef = useRef<string | null>(null);
+  const invalidLicenseToastRef = useRef<string | null>(null);
+
+  const writeLocalProfilePatch = async (patch: Record<string, any>) => {
+    try {
+      const table = localDb.table('restaurant_profile');
+      const existing = await table.get('global');
+      if (existing) {
+        await table.put({ ...existing, ...patch });
+        notifyGlobalChange('restaurant_profile');
+      }
+    } catch (err) {
+      logger.error('[Subscription] Failed to update local profile cache:', err);
+    }
+  };
 
   // --- Online/Offline ---
   useEffect(() => {
@@ -125,27 +140,32 @@ export function useAppSetup() {
     }
   }, [isAppLocked, activeTab, setActiveTab]);
 
-  // --- New user trial setup ---
+  // --- New user trial setup (server handle_new_user initializes trial; pull instead of pushing protected cols) ---
   useEffect(() => {
     const checkSubscriptionOnLoad = async () => {
-      if (!premiumState.loading && premiumState.settings) {
+      if (!premiumState.loading && premiumState.settings && user?.id) {
         const settings = premiumState.settings;
-        if (!settings.activationDate) {
-          await db.restaurantProfile.update('global', {
-            subscriptionStatus: 'trial',
-            subscriptionPlan: 'free-trial',
-            subscriptionExpiry: Date.now() + 3 * 24 * 60 * 60 * 1000,
-            activationDate: Date.now(),
-            licenseKey: ''
-          });
-          logger.log('🎁 New user trial initialized (3 days)!');
+        if (!settings.activationDate && trialPullDoneRef.current !== user.id) {
+          trialPullDoneRef.current = user.id;
+          if (supabase && isOnline) {
+            await pullTable('restaurant_profile', user.id);
+          } else {
+            await writeLocalProfilePatch({
+              subscriptionStatus: 'trial',
+              subscriptionPlan: 'free-trial',
+              subscriptionExpiry: Date.now() + 3 * 24 * 60 * 60 * 1000,
+              activationDate: Date.now(),
+              licenseKey: ''
+            });
+          }
+          logger.log('🎁 Trial profile synced from server.');
         }
       }
     };
     checkSubscriptionOnLoad();
-  }, [premiumState.loading, premiumState.settings]);
+  }, [premiumState.loading, premiumState.settings, user?.id, isOnline]);
 
-  // --- License verification ---
+  // --- License verification (read-only against server; never pushes protected cols back to Supabase) ---
   useEffect(() => {
     const verifyLicenseOnLoad = async () => {
       if (!premiumState.loading && premiumState.settings) {
@@ -155,6 +175,8 @@ export function useAppSetup() {
           const restaurantCode = settings.restaurantCode || '';
 
           if (!licenseKey) {
+            const checkKey = `nolicense:${user?.id || 'anon'}`;
+            if (invalidLicenseToastRef.current === checkKey) return;
             if (supabase && isOnline && user?.id) {
               try {
                 const { data, error } = await supabase
@@ -164,12 +186,12 @@ export function useAppSetup() {
                   .maybeSingle();
                 if (!error && data && data.subscription_status === 'premium' && Number(data.subscription_expiry) > Date.now()) {
                   if (settings.subscriptionStatus !== 'premium' || settings.subscriptionExpiry !== Number(data.subscription_expiry)) {
-                    await db.restaurantProfile.update('global', {
+                    await writeLocalProfilePatch({
                       subscriptionStatus: 'premium',
                       subscriptionExpiry: Number(data.subscription_expiry),
                       referralClaimed: !!data.referral_claimed,
                       referredBy: data.referred_by || undefined
-                    }, true);
+                    });
                   }
                   return;
                 }
@@ -177,43 +199,53 @@ export function useAppSetup() {
                 logger.error('[Subscription] Failed to verify premium status with cloud:', err);
               }
             }
+            invalidLicenseToastRef.current = checkKey;
             logger.warn('[Subscription] No license key found and cloud verification failed.');
-            await db.restaurantProfile.update('global', {
+            await writeLocalProfilePatch({
               subscriptionStatus: 'trial',
               subscriptionExpiry: Date.now() - 1000,
               licenseKey: ''
-            }, true);
+            });
             showToast('Premium status could not be verified online. Please connect to the internet.', 'error');
             return;
           }
 
           const validation = await parseAndValidateLicense(licenseKey, restaurantCode);
           if (!validation.isValid) {
-            if (validation.message.toLowerCase().includes('expired')) {
-              if (settings.subscriptionExpiry > Date.now() && supabase && isOnline && user?.id) {
-                try {
-                  const { data, error } = await supabase
-                    .from('restaurant_profile')
-                    .select('subscription_status, subscription_expiry')
-                    .eq('app_user_id', user.id)
-                    .maybeSingle();
-                  if (!error && data && data.subscription_status === 'premium' && Number(data.subscription_expiry) > Date.now()) {
-                    return;
+            const checkKey = `${licenseKey}:${validation.message}`;
+            if (invalidLicenseToastRef.current === checkKey) return;
+
+            // Verify authoritative status from server before downgrading local cache
+            if (supabase && isOnline && user?.id) {
+              try {
+                const { data, error } = await supabase
+                  .from('restaurant_profile')
+                  .select('subscription_status, subscription_expiry')
+                  .eq('app_user_id', user.id)
+                  .maybeSingle();
+                if (!error && data && data.subscription_status === 'premium' && Number(data.subscription_expiry) > Date.now()) {
+                  if (settings.subscriptionExpiry !== Number(data.subscription_expiry)) {
+                    await writeLocalProfilePatch({
+                      subscriptionExpiry: Number(data.subscription_expiry)
+                    });
                   }
-                } catch (err) {
-                  logger.error('[Subscription] Failed to verify extended premium status with cloud:', err);
+                  return;
                 }
-              } else if (!isOnline && settings.subscriptionExpiry > Date.now()) {
-                // Allow temporary offline grace only while locally stored subscriptionExpiry is still valid
-                return;
+              } catch (err) {
+                logger.error('[Subscription] Failed to verify premium status with cloud:', err);
               }
+            } else if (!isOnline && settings.subscriptionExpiry > Date.now()) {
+              // Allow temporary offline grace only while locally stored subscriptionExpiry is still valid
+              return;
             }
+
+            invalidLicenseToastRef.current = checkKey;
             logger.warn('[Subscription] Premium license validation failed:', validation.message);
-            await db.restaurantProfile.update('global', {
+            await writeLocalProfilePatch({
               subscriptionStatus: 'trial',
               subscriptionExpiry: Date.now() - 1000,
               licenseKey: ''
-            }, true);
+            });
             showToast(`License Invalid: ${validation.message}`, 'error');
           }
         }

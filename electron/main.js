@@ -30,11 +30,55 @@ if (!gotSingleInstanceLock) {
 function isAllowedExternalUrl(rawUrl) {
   try {
     const parsed = new URL(rawUrl);
-    return ['http:', 'https:', 'mailto:', 'tel:'].includes(parsed.protocol);
+    return ['https:', 'mailto:', 'tel:'].includes(parsed.protocol);
   } catch {
     return false;
   }
 }
+
+function isTrustedIpcSender(event, isDevMode = !app.isPackaged) {
+  const senderUrl = event?.senderFrame?.url;
+  if (!senderUrl) return false;
+  return isTrustedAppOrigin(senderUrl, isDevMode);
+}
+
+const APP_CSP = [
+  "default-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+  "connect-src 'self' https://zqatplurzspvszsnnwvn.supabase.co wss://zqatplurzspvszsnnwvn.supabase.co https://*.sentry.io https://*.ingest.sentry.io https://*.ingest.us.sentry.io https://va.vercel-scripts.com https://*.google-analytics.com",
+  "script-src 'self' https://va.vercel-scripts.com https://www.googletagmanager.com",
+  "worker-src 'self' blob:",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com",
+  "img-src 'self' data: blob: https:",
+].join('; ');
+
+function withSecurityHeaders(response) {
+  const headers = new Headers(response.headers);
+  headers.set('Content-Security-Policy', APP_CSP);
+  headers.set('X-Content-Type-Options', 'nosniff');
+  headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  const body = response.status === 204 || response.status === 304 ? null : response.body;
+  return new Response(body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+function sanitizeConsoleMessage(rawMessage) {
+  const redacted = String(rawMessage ?? '')
+    .replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, 'Bearer [REDACTED]')
+    .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, '[REDACTED_JWT]')
+    .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '[REDACTED_EMAIL]');
+  const MAX_LEN = 500;
+  return redacted.length > MAX_LEN ? `${redacted.slice(0, MAX_LEN)}...[truncated]` : redacted;
+}
+
+const ALLOWED_PROFILES = new Set(['profile-fix-v6']);
 
 function isTrustedAppOrigin(originOrUrl, isDevMode) {
   try {
@@ -74,7 +118,7 @@ protocol.registerSchemesAsPrivileged([
 // Configure logging for auto-updater
 log.transports.file.level = 'info';
 autoUpdater.logger = log;
-// Enable experimental Web Platform features (e.g., Web Serial API)
+// Enable experimental Web Platform features (kept for Web Serial API compatibility in Electron 30)
 app.commandLine.appendSwitch('enable-experimental-web-platform-features');
 // Fix Supabase LockManager issue in Electron (Navigator LockManager null lock)
 app.commandLine.appendSwitch('enable-features', 'WebLocks');
@@ -137,8 +181,12 @@ function saveWindowState() {
 }
 
 ipcMain.on('switch-profile', (event, newProfile) => {
-  if (typeof newProfile !== 'string' || !/^[a-zA-Z0-9_-]{1,32}$/.test(newProfile)) {
-    log.warn('[Main] Rejected invalid switch-profile name');
+  if (!isTrustedIpcSender(event)) {
+    log.warn('[Main] Rejected switch-profile from untrusted sender');
+    return;
+  }
+  if (typeof newProfile !== 'string' || !ALLOWED_PROFILES.has(newProfile)) {
+    log.warn('[Main] Rejected disallowed switch-profile target');
     return;
   }
   try {
@@ -209,12 +257,12 @@ function createWindow() {
     mainWindow = null;
   });
 
-  // Redirect renderer console messages to electron-log
+  // Redirect renderer console messages to electron-log (redacted & truncated)
   mainWindow.webContents.on('console-message', (event, level, message, line, sourceId) => {
     const levels = ['debug', 'info', 'warn', 'error'];
     const lvl = levels[level] || 'info';
     const srcLabel = sourceId ? path.basename(sourceId) : 'renderer';
-    log[lvl](`[Renderer] ${message} (${srcLabel}:${line})`);
+    log[lvl](`[Renderer] ${sanitizeConsoleMessage(message)} (${srcLabel}:${line})`);
   });
 
   mainWindow.webContents.on('render-process-gone', (_event, details) => {
@@ -290,7 +338,7 @@ app.whenReady().then(() => {
       try {
         decodedPathname = decodeURIComponent(url.pathname || '/');
       } catch {
-        return new Response('Bad Request', { status: 400 });
+        return withSecurityHeaders(new Response('Bad Request', { status: 400 }));
       }
       const relativePath = decodedPathname.replace(/^\/+/, '');
       const distPath = path.resolve(__dirname, '..', 'dist');
@@ -298,20 +346,23 @@ app.whenReady().then(() => {
 
       // Prevent directory traversal & sibling prefix attacks (requires distPath + path.sep)
       if (filePath !== distPath && !filePath.startsWith(distPath + path.sep)) {
-        return new Response('Access Denied', { status: 403 });
+        return withSecurityHeaders(new Response('Access Denied', { status: 403 }));
       }
 
       const ext = path.extname(filePath).toLowerCase();
-      return net.fetch(pathToFileURL(filePath).href).catch(() => {
-        if (!ext || ext === '.html') {
-          const indexPath = path.resolve(distPath, 'index.html');
-          return net.fetch(pathToFileURL(indexPath).href);
-        }
-        return new Response('Not Found', { status: 404 });
-      });
+      return net.fetch(pathToFileURL(filePath).href)
+        .then((res) => withSecurityHeaders(res))
+        .catch(() => {
+          if (!ext || ext === '.html') {
+            const indexPath = path.resolve(distPath, 'index.html');
+            return net.fetch(pathToFileURL(indexPath).href)
+              .then((res) => withSecurityHeaders(res));
+          }
+          return withSecurityHeaders(new Response('Not Found', { status: 404 }));
+        });
     } catch (err) {
       log.error('[Protocol Handle] Error:', err);
-      return new Response('Internal Server Error', { status: 500 });
+      return withSecurityHeaders(new Response('Internal Server Error', { status: 500 }));
     }
   });
 
@@ -335,6 +386,10 @@ app.whenReady().then(() => {
 
 // IPC for opening external URLs safely in user's default browser
 ipcMain.handle('open-external', async (event, url) => {
+  if (!isTrustedIpcSender(event)) {
+    log.warn('[Main] Rejected open-external from untrusted sender');
+    return false;
+  }
   if (typeof url === 'string' && isAllowedExternalUrl(url)) {
     await shell.openExternal(url);
     return true;
@@ -364,17 +419,26 @@ app.on('web-contents-created', (event, contents) => {
 });
 
 // IPC for App Version
-ipcMain.handle('get-app-version', () => {
+ipcMain.handle('get-app-version', (event) => {
+  if (!isTrustedIpcSender(event)) {
+    throw new Error('Untrusted IPC sender');
+  }
   return app.getVersion();
 });
 
 // IPC for Native Theme query
-ipcMain.handle('get-native-theme', () => {
+ipcMain.handle('get-native-theme', (event) => {
+  if (!isTrustedIpcSender(event)) {
+    throw new Error('Untrusted IPC sender');
+  }
   return nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
 });
 
 // IPC for Manual Update Check
-ipcMain.on('check-for-updates', () => {
+ipcMain.on('check-for-updates', (event) => {
+  if (!isTrustedIpcSender(event)) {
+    return;
+  }
   if (app.isPackaged) {
     autoUpdater.checkForUpdates();
   } else {
@@ -382,7 +446,13 @@ ipcMain.on('check-for-updates', () => {
   }
 });
 
-ipcMain.on('quit-and-install', () => {
+ipcMain.on('quit-and-install', (event) => {
+  if (!isTrustedIpcSender(event)) {
+    return;
+  }
+  if (!app.isPackaged) {
+    return;
+  }
   autoUpdater.quitAndInstall();
 });
 

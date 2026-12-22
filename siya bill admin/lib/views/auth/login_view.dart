@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../core/constants.dart';
 import '../../core/theme.dart';
 import '../../providers/auth_provider.dart';
 
@@ -188,39 +187,6 @@ class _LoginViewState extends ConsumerState<LoginView> {
                                 ),
                               )
                             : const Text('Access Dashboard'),
-                      ),
-                      const SizedBox(height: 24),
-
-                      // Helpful tips for mock credentials
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: AppTheme.darkCard,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: AppTheme.border),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              '💡 Offline Mock Settings',
-                              style: TextStyle(
-                                color: AppTheme.accent,
-                                fontSize: 12,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              'Email: ${AppConstants.adminEmail}\nPassword: admin123',
-                              style: const TextStyle(
-                                color: AppTheme.textSecondary,
-                                fontSize: 11,
-                                height: 1.4,
-                              ),
-                            ),
-                          ],
-                        ),
                       ),
                     ],
                   ),
