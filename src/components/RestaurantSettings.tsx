@@ -707,13 +707,19 @@ export default function RestaurantSettings() {
               <div class="instructions">Scan QR Code to Order Online</div>
               <div class="url">${safeOrderUrl}</div>
             </div>
-            <script>
-              setTimeout(() => { window.print(); window.close(); }, 500);
-            </script>
           </body>
         </html>
       `);
       printWindow.document.close();
+      setTimeout(() => {
+        try {
+          if (!printWindow.closed) {
+            printWindow.focus();
+            printWindow.print();
+            printWindow.close();
+          }
+        } catch (_) {}
+      }, 500);
     } catch (err) {
       console.error('Failed to generate QR Code:', err);
       showToast('Failed to generate QR Code.', 'error');

@@ -356,13 +356,20 @@ export default function Customers({ initialSubTab = 'crm' }: CustomersProps = {}
               `).join('')}
             </tbody>
           </table>
-          <script>window.onload = function() { window.print(); }</script>
         </body>
       </html>
     `;
     printWindow.document.open();
     printWindow.document.write(html);
     printWindow.document.close();
+    setTimeout(() => {
+      try {
+        if (!printWindow.closed) {
+          printWindow.focus();
+          printWindow.print();
+        }
+      } catch (_) {}
+    }, 250);
   };
 
   return (

@@ -385,9 +385,6 @@ export default function StaffManagement() {
             <div>Prepared By: __________________________</div>
             <div>Manager / Owner Signature: __________________________</div>
           </div>
-          <script>
-            window.onload = function() { window.print(); }
-          </script>
         </body>
       </html>
     `;
@@ -395,6 +392,14 @@ export default function StaffManagement() {
     printWindow.document.open();
     printWindow.document.write(html);
     printWindow.document.close();
+    setTimeout(() => {
+      try {
+        if (!printWindow.closed) {
+          printWindow.focus();
+          printWindow.print();
+        }
+      } catch (_) {}
+    }, 250);
   };
 
   // ── Staff Add / Edit Actions ─────────────────────────────────────────────────
