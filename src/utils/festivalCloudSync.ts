@@ -1,5 +1,5 @@
 import { supabase } from '../supabase';
-import { db } from '../db';
+import { localDb, notifyGlobalChange } from '../db';
 import { logger } from './logger';
 
 export interface FestivalDiscountConfig {
@@ -44,8 +44,9 @@ export const syncFestivalDiscountToServer = async (config: FestivalDiscountConfi
   } catch (_) {}
 
   try {
-    const existing = (await db.restaurantProfile.get('global')) || { id: 'global' };
-    await db.restaurantProfile.put({
+    const profileTable = localDb.table('restaurant_profile');
+    const existing = (await profileTable.get('global')) || { id: 'global' };
+    await profileTable.put({
       ...existing,
       id: 'global',
       festivalDiscountEnabled: enabled,
@@ -53,7 +54,8 @@ export const syncFestivalDiscountToServer = async (config: FestivalDiscountConfi
       festivalDiscountType: type,
       festivalDiscountValue: numVal,
       festivalDiscountMinOrder: numMin
-    } as any);
+    });
+    notifyGlobalChange('restaurant_profile');
   } catch (err) {
     logger.warn('[Festival] Local Dexie put note:', err);
   }
@@ -213,8 +215,9 @@ export const fetchFestivalDiscountFromServer = async (): Promise<FestivalDiscoun
       localStorage.setItem('festivalDiscountServerSynced', 'true');
     } catch (_) {}
 
-    const existing = (await db.restaurantProfile.get('global')) || { id: 'global' };
-    await db.restaurantProfile.put({
+    const profileTable = localDb.table('restaurant_profile');
+    const existing = (await profileTable.get('global')) || { id: 'global' };
+    await profileTable.put({
       ...existing,
       id: 'global',
       festivalDiscountEnabled: config.festivalDiscountEnabled,
@@ -222,7 +225,8 @@ export const fetchFestivalDiscountFromServer = async (): Promise<FestivalDiscoun
       festivalDiscountType: config.festivalDiscountType,
       festivalDiscountValue: sanitized.numVal,
       festivalDiscountMinOrder: sanitized.numMin
-    } as any);
+    });
+    notifyGlobalChange('restaurant_profile');
 
     window.dispatchEvent(new CustomEvent('festival-discount-changed', {
       detail: {

@@ -1007,6 +1007,8 @@ const categoriesTable = new HybridTable<DBCategory>(
 
 const restaurantProfileTable = new HybridTable<DBRestaurantProfile>(
   'restaurant_profile',
+  // Omit server-managed subscription/referral columns so client upserts never trip
+  // trg_protect_restaurant_profile or overwrite authoritative server state.
   (r, uid) => ({
     app_user_id: uid,
     id: r.id,
@@ -1021,14 +1023,6 @@ const restaurantProfileTable = new HybridTable<DBRestaurantProfile>(
     upi_enabled: r.upiEnabled,
     thank_you_message: r.thankYouMessage,
     gst_percentage: r.gstPercentage,
-    subscription_status: r.subscriptionStatus,
-    subscription_plan: r.subscriptionPlan,
-    subscription_expiry: r.subscriptionExpiry,
-    license_key: r.licenseKey,
-    activation_date: r.activationDate,
-    referred_by_reward_granted: r.referredByRewardGranted,
-    referred_by: r.referredBy,
-    referral_claimed: r.referralClaimed,
     festival_discount_enabled: r.festivalDiscountEnabled !== undefined ? Boolean(r.festivalDiscountEnabled) : (localStorage.getItem('festivalDiscountEnabled') === 'true'),
     festival_discount_name: r.festivalDiscountName || localStorage.getItem('festivalDiscountName') || 'Festival Offer',
     festival_discount_type: r.festivalDiscountType || localStorage.getItem('festivalDiscountType') || 'percentage',
