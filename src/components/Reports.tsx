@@ -21,6 +21,8 @@ import {
 import {
   calculateBackendStats,
   countWeekdaysInRange,
+  formatHourSlot,
+  getPeakHour,
   WEEKDAY_NAMES,
   formatDateStr,
   fastFormatDate
@@ -1227,8 +1229,11 @@ export default function Reports() {
               ) : (() => {
                 const sortedHours = Object.entries(hourlyStats).sort((a, b) => a[0].localeCompare(b[0]));
                 const hourlyList = sortedHours.map(([hour, stats]: any) => ({ hour, ...stats }));
-                const peakHourObj = [...hourlyList].sort((a, b) => b.sales - a.sales)[0];
-                const slowestHourObj = [...hourlyList].sort((a, b) => a.sales - b.sales)[0];
+                const peakMeta = getPeakHour(hourlyStats, 'sales');
+                const peakHourObj = peakMeta
+                  ? hourlyList.find((item) => item.hour === peakMeta.hourKey) || hourlyList[0]
+                  : hourlyList[0];
+                const slowestHourObj = [...hourlyList].sort((a, b) => (a.sales - b.sales) || (a.orders - b.orders) || a.hour.localeCompare(b.hour))[0];
 
                 return (
                   <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -1303,7 +1308,7 @@ export default function Reports() {
                         const fullSpan = [];
                         for (let h = minH; h <= maxH; h++) {
                           const existing = hourlyMap.get(h);
-                          const label = `${String(h).padStart(2, '0')}:00 - ${String(h + 1).padStart(2, '0')}:00`;
+                          const label = formatHourSlot(h, '24h');
                           fullSpan.push(existing || { hour: label, sales: 0, orders: 0 });
                         }
 

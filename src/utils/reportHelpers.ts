@@ -50,7 +50,85 @@ export const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thurs
  * inside the inclusive [startDate, endDate] calendar range (YYYY-MM-DD).
  * Uses UTC arithmetic to prevent DST shifts.
  */
-export function countWeekdaysInRange(startDate: string, endDate: string): number[] {
+export interface PeakHourResult {
+  hourKey: string;
+  hour: number;
+  orders: number;
+  sales: number;
+  label24h: string;
+  label12h: string;
+  label12hShort: string;
+}
+
+const format12hClock = (h: number, withMinutes: boolean): string => {
+  const normalized = ((h % 24) + 24) % 24;
+  const period = normalized >= 12 ? 'PM' : 'AM';
+  const hour12 = normalized % 12 === 0 ? 12 : normalized % 12;
+  return withMinutes ? `${hour12}:00 ${period}` : `${hour12} ${period}`;
+};
+
+export const formatHourSlot = (
+  hour: number,
+  style: '24h' | '12h' | '12h-short' = '24h'
+): string => {
+  const start = ((Math.floor(hour) % 24) + 24) % 24;
+  const end = (start + 1) % 24;
+  if (style === '12h') {
+    return `${format12hClock(start, true)} – ${format12hClock(end, true)}`;
+  }
+  if (style === '12h-short') {
+    return `${format12hClock(start, false)} – ${format12hClock(end, false)}`;
+  }
+  return `${String(start).padStart(2, '0')}:00 - ${String(end).padStart(2, '0')}:00`;
+};
+
+/**
+ * Selects the peak hour deterministically from an hourlyStats map.
+ * - mode 'sales' (default, matches Reports): highest sales, tie-break by orders, then earliest hour.
+ * - mode 'orders': highest orders, tie-break by sales, then earliest hour.
+ */
+export const getPeakHour = (
+  hourlyStats: Record<string, { orders?: number; sales?: number }> | undefined,
+  mode: 'sales' | 'orders' = 'sales'
+): PeakHourResult | null => {
+  if (!hourlyStats) return null;
+  const entries: PeakHourResult[] = [];
+
+  for (const [hourKey, stats] of Object.entries(hourlyStats)) {
+    const parsedHour = parseInt(hourKey.slice(0, 2), 10);
+    if (!Number.isFinite(parsedHour) || parsedHour < 0 || parsedHour > 23) continue;
+    const orders = Number(stats?.orders || 0);
+    const sales = Number(stats?.sales || 0);
+    if (orders <= 0 && sales <= 0) continue;
+
+    entries.push({
+      hourKey,
+      hour: parsedHour,
+      orders,
+      sales,
+      label24h: formatHourSlot(parsedHour, '24h'),
+      label12h: formatHourSlot(parsedHour, '12h'),
+      label12hShort: formatHourSlot(parsedHour, '12h-short'),
+    });
+  }
+
+  if (entries.length === 0) return null;
+
+  entries.sort((a, b) => {
+    if (mode === 'orders') {
+      if (b.orders !== a.orders) return b.orders - a.orders;
+      if (b.sales !== a.sales) return b.sales - a.sales;
+    } else {
+      if (b.sales !== a.sales) return b.sales - a.sales;
+      if (b.orders !== a.orders) return b.orders - a.orders;
+    }
+    return a.hour - b.hour;
+  });
+
+  return entries[0];
+};
+
+export const countWeekdaysInRange = (startDate: string, endDate: string): number[] => {
   const counts = [0, 0, 0, 0, 0, 0, 0];
   try {
     const startParts = startDate.split('-').map(Number);
@@ -193,11 +271,14 @@ export const calculateBackendStats = (
       weekdayStats[dayName].orders += 1;
     }
 
-    const hour = new Date(b.timestamp).getHours();
-    const hourStr = `${hour.toString().padStart(2, '0')}:00 - ${(hour + 1).toString().padStart(2, '0')}:00`;
-    if (!hourlyStats[hourStr]) hourlyStats[hourStr] = { orders: 0, sales: 0 };
-    hourlyStats[hourStr].orders += 1;
-    hourlyStats[hourStr].sales += b.total;
+    const billTs = Number(b.timestamp);
+    if (Number.isFinite(billTs)) {
+      const hour = new Date(billTs).getHours();
+      const hourStr = formatHourSlot(hour, '24h');
+      if (!hourlyStats[hourStr]) hourlyStats[hourStr] = { orders: 0, sales: 0 };
+      hourlyStats[hourStr].orders += 1;
+      hourlyStats[hourStr].sales += b.total;
+    }
 
     const items = b.items || b.data?.items || [];
     for (const item of items) {

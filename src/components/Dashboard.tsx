@@ -8,6 +8,7 @@ import DiscountModal from './DiscountModal';
 import CustomerModal from './CustomerModal';
 import { useToast } from './Toast';
 import { calculateBillTotals, roundCurrency } from '../utils/billingMath';
+import { formatHourSlot, getPeakHour } from '../utils/reportHelpers';
 
 // @ts-ignore
 import QRCode from 'qrcode';
@@ -109,6 +110,7 @@ export default function Dashboard() {
 
   const [showSales, setShowSales] = useState(false);
   const [showAvgBill, setShowAvgBill] = useState(false);
+  const [peakHourMode, setPeakHourMode] = useState<'sales' | 'orders'>('sales');
 
   useEffect(() => {
     let timeout: ReturnType<typeof setTimeout>;
@@ -148,7 +150,7 @@ export default function Dashboard() {
     let totalDiscount = 0;
     let totalOrders = 0;
     const itemStats: Record<string, { qty: number }> = {};
-    const hourlyStats: Record<string, { orders: number }> = {};
+    const hourlyStats: Record<string, { orders: number; sales: number }> = {};
     
     for (const b of todaysBills) {
       if (b.data?.status === 'cancelled') continue;
@@ -176,11 +178,14 @@ export default function Dashboard() {
         }
       }
       
-      const hour = new Date(b.timestamp).getHours();
-      const hourStr = `${hour.toString().padStart(2, '0')}:00 - ${(hour + 1).toString().padStart(2, '0')}:00`;
-      
-      if (!hourlyStats[hourStr]) hourlyStats[hourStr] = { orders: 0 };
-      hourlyStats[hourStr].orders += 1;
+      const billTs = Number(b.timestamp);
+      if (Number.isFinite(billTs)) {
+        const hour = new Date(billTs).getHours();
+        const hourStr = formatHourSlot(hour, '24h');
+        if (!hourlyStats[hourStr]) hourlyStats[hourStr] = { orders: 0, sales: 0 };
+        hourlyStats[hourStr].orders += 1;
+        hourlyStats[hourStr].sales += Number(b.total) || 0;
+      }
       
       const items = rescueBillItems(b);
       for (const item of items) {
@@ -223,14 +228,24 @@ export default function Dashboard() {
   }
 
   const hourlyStats = backendStats?.hourlyStats || {};
-  let peakHour = '-';
-  let maxOrders = 0;
-  for (const [hour, data] of Object.entries(hourlyStats) as [string, any][]) {
-    if (data.orders > maxOrders) {
-      maxOrders = data.orders;
-      peakHour = hour.split(' - ')[0]; // get "14:00" from "14:00 - 15:00"
-    }
-  }
+  const peakBySales = getPeakHour(hourlyStats, 'sales');
+  const peakByOrders = getPeakHour(hourlyStats, 'orders');
+  const activePeak = peakHourMode === 'sales' ? peakBySales : peakByOrders;
+  const peakHour = activePeak ? activePeak.label12hShort : '-';
+  const peakHourSubtitle = activePeak
+    ? peakHourMode === 'sales'
+      ? showSales
+        ? `₹${activePeak.sales.toFixed(0)} · ${activePeak.orders} ${activePeak.orders === 1 ? 'order' : 'orders'}`
+        : `${activePeak.orders} ${activePeak.orders === 1 ? 'order' : 'orders'} · by sales`
+      : showSales
+        ? `${activePeak.orders} ${activePeak.orders === 1 ? 'order' : 'orders'} · ₹${activePeak.sales.toFixed(0)}`
+        : `${activePeak.orders} ${activePeak.orders === 1 ? 'order' : 'orders'} · by orders`
+    : 'No orders today';
+  const peakHourTooltip = activePeak
+    ? showSales
+      ? `Top sales: ${peakBySales?.label12h} (₹${peakBySales?.sales.toFixed(2)}, ${peakBySales?.orders} ${peakBySales?.orders === 1 ? 'order' : 'orders'}) | Most orders: ${peakByOrders?.label12h} (${peakByOrders?.orders} ${peakByOrders?.orders === 1 ? 'order' : 'orders'}, ₹${peakByOrders?.sales.toFixed(2)})`
+      : `Top sales: ${peakBySales?.label12h} (${peakBySales?.orders} ${peakBySales?.orders === 1 ? 'order' : 'orders'}) | Most orders: ${peakByOrders?.label12h} (${peakByOrders?.orders} ${peakByOrders?.orders === 1 ? 'order' : 'orders'}) — reveal sales to view ₹ amounts`
+    : 'No completed orders recorded today';
 
   // Filter bills list by selectedDate (parsed in local timezone)
   const { start: selectedDateStart, end: selectedDateEnd } = parseLocalDateBounds(selectedDate);
@@ -721,13 +736,27 @@ export default function Dashboard() {
           </div>
         </div>
 
-        <div className="bg-gradient-to-br from-blue-400 to-blue-500 dark:from-blue-500 dark:to-blue-700 rounded-3xl p-4 text-white shadow-lg shadow-blue-200 dark:shadow-blue-950/40 flex items-center gap-4 hover-lift transition-all min-w-0">
+        <div
+          className="bg-gradient-to-br from-blue-400 to-blue-500 dark:from-blue-500 dark:to-blue-700 rounded-3xl p-4 text-white shadow-lg shadow-blue-200 dark:shadow-blue-950/40 flex items-center gap-4 hover-lift transition-all min-w-0"
+          title={peakHourTooltip}
+        >
           <div className="bg-white/20 p-3 rounded-2xl hidden xl:block shrink-0">
             <Clock size={24} />
           </div>
           <div className="min-w-0 flex-1">
-            <div className="text-blue-100 font-bold text-xs uppercase tracking-wider mb-1 truncate">Peak Hour</div>
-            <div className="text-xl font-black truncate">{peakHour}</div>
+            <div className="flex items-center justify-between gap-1 mb-1">
+              <span className="text-blue-100 font-bold text-xs uppercase tracking-wider truncate">Peak Hour</span>
+              <button
+                type="button"
+                onClick={() => setPeakHourMode(prev => prev === 'sales' ? 'orders' : 'sales')}
+                className="px-1.5 py-0.5 rounded-md bg-white/20 hover:bg-white/30 text-[9px] font-black uppercase tracking-wider shrink-0 transition-colors cursor-pointer"
+                title={`Switch Peak Hour ranking (currently by ${peakHourMode === 'sales' ? 'highest sales' : 'most orders'})`}
+              >
+                {peakHourMode === 'sales' ? 'Sales' : 'Orders'}
+              </button>
+            </div>
+            <div className="text-lg font-black truncate leading-tight">{peakHour}</div>
+            <div className="text-[11px] font-semibold text-blue-50/90 truncate mt-0.5">{peakHourSubtitle}</div>
           </div>
         </div>
       </div>
