@@ -9,7 +9,7 @@ import {
 import { supabase } from './supabase';
 import { User } from '@supabase/supabase-js';
 import {
-  generateSignature, ConfirmConfig, Outlet, License, SupportTicket,
+  signAndCreateLicense, signAndApprovePaymentRequest, ConfirmConfig, Outlet, License, SupportTicket,
   SubscriptionPlan, BlockedUser, BackupRecord, AdminBill,
   PaymentRequest, AccountRequest, DbStorageStats
 } from './components/types';
@@ -586,17 +586,14 @@ export default function App() {
         const { planCode, durationDays } = resolvePaymentPlan(req);
         const safeDuration = Math.min(Math.max(1, durationDays), 36500);
         const expiryTimestamp = Date.now() + safeDuration * 24 * 60 * 60 * 1000;
-        const signature = await generateSignature(planCode, expiryTimestamp, cleanCode);
-        const fullKey = `RESPOS-${planCode}-${expiryTimestamp}-${signature}`;
-
-        const { error } = await supabase.rpc('admin_process_payment_request', {
-          p_request_id: req.id,
-          p_action: 'approve',
-          p_license_key: fullKey,
-          p_duration_days: safeDuration,
-          p_admin_notes: notes
+        await signAndApprovePaymentRequest({
+          planCode,
+          expiry: expiryTimestamp,
+          restaurantCode: cleanCode,
+          paymentRequestId: req.id,
+          durationDays: safeDuration,
+          adminNotes: notes
         });
-        if (error) throw error;
         showToast(`Payment approved & ${planCode} key activated for ${cleanCode}!`, 'success');
       }
 
@@ -657,49 +654,33 @@ export default function App() {
 
   // Support Tickets Handlers
   const handleReplyTicket = async (ticketId: string) => {
-    if (!ticketReplyText.trim() || !supabase) return;
+    const cleanReply = ticketReplyText.trim();
+    if (!cleanReply || !supabase) return;
     setTicketsLoading(true);
     try {
-      const ticket = tickets.find(t => t.id === ticketId);
-      if (!ticket) return;
-
-      const newReply = {
-        sender: 'admin',
-        senderName: 'Super Admin Guddu Ji',
-        message: ticketReplyText.trim(),
-        timestamp: new Date().toISOString()
-      };
-
-      const updatedReplies = [...(ticket.replies || []), newReply];
-
-      const { error } = await supabase
-        .from('support_tickets')
-        .update({
-          replies: updatedReplies,
-          status: 'in-progress',
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', ticketId);
+      const { data: updatedRow, error } = await supabase.rpc('append_ticket_reply', {
+        p_ticket_id: ticketId,
+        p_message: cleanReply,
+        p_sender_name: 'Super Admin Guddu Ji'
+      });
 
       if (error) throw error;
 
       showToast('Reply sent successfully!', 'success');
       setTicketReplyText('');
 
-      const updatedTickets = tickets.map(t => {
-        if (t.id === ticketId) {
-          const updated = { ...t, replies: updatedReplies, status: 'in-progress', updated_at: new Date().toISOString() };
-          if (selectedTicket && selectedTicket.id === ticketId) {
-            setSelectedTicket(updated);
-          }
-          return updated;
+      if (updatedRow) {
+        const updated = updatedRow as SupportTicket;
+        setTickets(prev => prev.map(t => (t.id === ticketId ? updated : t)));
+        if (selectedTicket && selectedTicket.id === ticketId) {
+          setSelectedTicket(updated);
         }
-        return t;
-      });
-      setTickets(updatedTickets);
+      } else {
+        await fetchAdminData();
+      }
     } catch (err: any) {
       console.error(err);
-      showToast('Failed to send reply!', 'error');
+      showToast(formatSafeError(err, 'Failed to send reply!'), 'error');
     } finally {
       setTicketsLoading(false);
     }
@@ -1248,21 +1229,11 @@ export default function App() {
     const expiryTimestamp = Date.now() + (durationDays * 24 * 60 * 60 * 1000);
 
     try {
-      const signature = await generateSignature(selectedPlan, expiryTimestamp, cleanCode);
-      const fullKey = `RESPOS-${selectedPlan}-${expiryTimestamp}-${signature}`;
-
-      // Save directly to the shared Supabase licences master logger table
-      const { error } = await supabase.from('licenses').insert([
-        {
-          license_key: fullKey,
-          plan_type: selectedPlan === 'M01' ? 'monthly' : selectedPlan === 'M06' ? 'half-yearly' : selectedPlan === 'Y01' ? 'yearly' : 'lifetime',
-          expiry_days: durationDays,
-          status: 'active',
-          restaurant_code: cleanCode
-        }
-      ]);
-
-      if (error) throw error;
+      const { licenseKey: fullKey } = await signAndCreateLicense(
+        selectedPlan,
+        expiryTimestamp,
+        cleanCode
+      );
 
       setGeneratedKey(fullKey);
       setGenSuccessMsg('Key successfully generated and saved to the licenses database!');

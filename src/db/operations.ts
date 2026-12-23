@@ -1,6 +1,7 @@
 import { supabase } from '../supabase';
-import { localDb, notifyGlobalChange, getUserId } from './client';
-import { db, runWithJwtRefresh } from './hybridTable';
+import { localDb, notifyGlobalChange, getUserId, locallyCreatedIds } from './client';
+import { db, runWithJwtRefresh, compactBillItem, compactBillData, getTable } from './hybridTable';
+import { DBBill } from './types';
 import { getLocalDateString, OrderItem } from '../types';
 import { normalizePhone, mergeDuplicateCustomers } from './customers';
 import { logger } from '../utils/logger';
@@ -83,6 +84,211 @@ export const getNextKotNumber = async (): Promise<string> => {
     });
   }
   return resultSeq.toString().padStart(4, '0');
+};
+
+// ── Atomic Bill Settlement (Single Postgres Transaction) ─────────────────────
+
+export interface SettleBillAtomicInput {
+  billId: string;
+  tableId: string | number;
+  items: OrderItem[];
+  subtotal: number;
+  tax: number;
+  total: number;
+  discount?: number;
+  discountType?: 'amount' | 'percentage';
+  discountRate?: string | number;
+  discountReason?: string;
+  paymentMethod: string;
+  timestamp: number;
+  customerName?: string;
+  customerPhone?: string;
+  data?: Record<string, any>;
+}
+
+export interface SettleBillAtomicResult {
+  billNumber: number;
+  alreadyExists: boolean;
+  billRecord: DBBill;
+}
+
+export const settleBillAtomic = async (
+  input: SettleBillAtomicInput
+): Promise<SettleBillAtomicResult> => {
+  const userId = getUserId();
+  if (!supabase || !navigator.onLine || !userId) {
+    throw new Error('Internet is disconnected or the server is unavailable. Cannot settle bill.');
+  }
+
+  // Aggregate stock deductions by stockItemId for atomic, clean single-row updates per stock item
+  const dedMap = new Map<string, number>();
+  for (const item of input.items || []) {
+    const binding = resolveStockBinding(item);
+    if (!binding) continue;
+    const itemQty = Number(item.quantity ?? 0);
+    if (!Number.isFinite(itemQty) || itemQty <= 0) continue;
+    const qtyToDeduct = itemQty * binding.stockQtyPerUnit;
+    dedMap.set(binding.stockItemId, (dedMap.get(binding.stockItemId) || 0) + qtyToDeduct);
+  }
+  const stockDeductions = Array.from(dedMap.entries()).map(([stock_item_id, qty]) => ({
+    stock_item_id,
+    qty: Math.round(qty * 10000) / 10000
+  }));
+
+  const normalizedPhone = input.customerPhone?.trim()
+    ? (normalizePhone(input.customerPhone) || input.customerPhone.trim())
+    : null;
+  const cleanName = input.customerName?.trim() || null;
+
+  let creditAmount = 0;
+  const pmLower = (input.paymentMethod || '').toLowerCase();
+  if (pmLower === 'credit' || pmLower === 'udhar') {
+    creditAmount = input.total;
+  } else if ((input.paymentMethod || '').startsWith('Split')) {
+    creditAmount = parseSplitPayment(input.paymentMethod).Credit;
+  }
+
+  const packedItems = (input.items || []).map(compactBillItem);
+  const packedData = compactBillData(input.data, {
+    discountType: input.discountType,
+    discountRate: input.discountRate as any,
+    discountReason: input.discountReason
+  });
+
+  // Mark locally created BEFORE RPC so Realtime INSERT echo never double-prints
+  locallyCreatedIds.add(String(input.billId));
+
+  const { data: res, error } = await runWithJwtRefresh(() =>
+    supabase!.rpc('settle_bill', {
+      p_bill_id: input.billId,
+      p_table_id: String(input.tableId),
+      p_items: packedItems,
+      p_subtotal: input.subtotal,
+      p_tax: input.tax,
+      p_total: input.total,
+      p_discount: input.discount ?? 0,
+      p_payment_method: input.paymentMethod,
+      p_timestamp: input.timestamp,
+      p_customer_name: cleanName,
+      p_customer_phone: normalizedPhone,
+      p_data: packedData,
+      p_stock_deductions: stockDeductions,
+      p_credit_amount: creditAmount
+    })
+  );
+
+  if (error) {
+    locallyCreatedIds.delete(String(input.billId));
+    const msg = error.message || String(error);
+    if (msg.includes('CREDIT_LIMIT_EXCEEDED')) {
+      const detail = msg.split('|')[1] || 'Customer credit limit exceeded.';
+      throw new Error(`Credit limit exceeded! ${detail}`);
+    }
+    if (msg.includes('RATE_LIMIT_EXCEEDED')) {
+      window.dispatchEvent(new Event('supabase-rate-limit-exceeded'));
+    }
+    if (msg.includes('ACCOUNT_BLOCKED')) {
+      window.dispatchEvent(new Event('supabase-account-blocked'));
+    }
+    throw new Error(msg);
+  }
+
+  const payload = (res || {}) as Record<string, any>;
+  const serverBillNumber = Number(payload.bill_number);
+  if (!Number.isFinite(serverBillNumber) || serverBillNumber <= 0) {
+    throw new Error('Server returned an invalid bill number.');
+  }
+
+  const billRecord: DBBill = {
+    id: input.billId,
+    tableId: input.tableId,
+    items: input.items,
+    subtotal: input.subtotal,
+    tax: input.tax,
+    total: input.total,
+    paymentMethod: input.paymentMethod,
+    timestamp: input.timestamp,
+    billNumber: serverBillNumber,
+    discount: input.discount ?? 0,
+    discountType: input.discountType,
+    discountRate: input.discountRate as any,
+    discountReason: input.discountReason,
+    customerName: cleanName || undefined,
+    customerPhone: normalizedPhone || undefined,
+    data: input.data || {}
+  };
+
+  if (!payload.already_exists) {
+    // Hydrate local Dexie cache from the authoritative RPC result (zero extra network calls)
+    try {
+      await localDb.table('bills').put(billRecord);
+      notifyGlobalChange('bills');
+    } catch (_) {}
+
+    try {
+      await localDb.table('restaurant_settings').update('global', {
+        billSequence: serverBillNumber + 1
+      });
+    } catch (_) {}
+
+    const stockUpdates = Array.isArray(payload.stock_updates) ? payload.stock_updates : [];
+    if (stockUpdates.length > 0) {
+      try {
+        for (const u of stockUpdates) {
+          await localDb.table('stock_items').update(u.id, {
+            quantity: Number(u.quantity),
+            lastUpdated: Number(u.last_updated)
+          });
+        }
+        notifyGlobalChange('stock_items');
+      } catch (_) {}
+    }
+
+    const stockTxs = Array.isArray(payload.stock_transactions) ? payload.stock_transactions : [];
+    const stockTxMapper = getTable('stock_transactions');
+    if (stockTxs.length > 0 && stockTxMapper) {
+      try {
+        await localDb.table('stock_transactions').bulkPut(stockTxs.map((tx: any) => stockTxMapper.fromRow(tx)));
+        notifyGlobalChange('stock_transactions');
+      } catch (_) {}
+    }
+
+    if (payload.pos_customer) {
+      const posMapper = getTable('pos_customers');
+      if (posMapper) {
+        try {
+          await localDb.table('pos_customers').put(posMapper.fromRow(payload.pos_customer));
+          notifyGlobalChange('pos_customers');
+        } catch (_) {}
+      }
+    }
+
+    if (payload.customer) {
+      const custMapper = getTable('customers');
+      if (custMapper) {
+        try {
+          await localDb.table('customers').put(custMapper.fromRow(payload.customer));
+          notifyGlobalChange('customers');
+        } catch (_) {}
+      }
+    }
+
+    if (payload.customer_transaction) {
+      const ctxMapper = getTable('customer_transactions');
+      if (ctxMapper) {
+        try {
+          await localDb.table('customer_transactions').put(ctxMapper.fromRow(payload.customer_transaction));
+          notifyGlobalChange('customer_transactions');
+        } catch (_) {}
+      }
+    }
+  }
+
+  return {
+    billNumber: serverBillNumber,
+    alreadyExists: Boolean(payload.already_exists),
+    billRecord
+  };
 };
 
 // ── Stock Deduction Helper for Sales ─────────────────────────────────────────

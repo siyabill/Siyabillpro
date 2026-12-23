@@ -68,12 +68,14 @@ export {
 export {
   getNextBillNumber,
   getNextKotNumber,
+  settleBillAtomic,
   deductStockForBill,
   revertStockForBill,
   revertCustomerCreditForBill,
   cancelBill,
   clearAllLocalTables
 } from './db/operations';
+export type { SettleBillAtomicInput, SettleBillAtomicResult } from './db/operations';
 
 // Helper re-export
 export { getLocalDateString } from './types';

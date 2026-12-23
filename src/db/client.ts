@@ -66,6 +66,10 @@ export class LocalIdCache {
     return this.ids.has(String(id));
   }
 
+  delete(id: string | number) {
+    this.ids.delete(String(id));
+  }
+
   get size(): number {
     return this.ids.size;
   }

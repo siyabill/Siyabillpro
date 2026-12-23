@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { Table, OrderItem, MenuItem, mergeOrderItems, MergedTableSnapshot } from '../types';
-import { DBMenuItem, DBCategory, db, getNextKotNumber, deductStockForBill, recordCustomerCredit, checkCustomerCreditLimit, normalizePhone, getNextBillNumber, upsertPosCustomer, findCustomerByPhone } from '../db';
+import { DBMenuItem, DBCategory, db, getNextKotNumber, settleBillAtomic, checkCustomerCreditLimit, normalizePhone, findCustomerByPhone } from '../db';
 import { calculateBillTotals } from '../utils/billingMath';
 import { useLiveQuery } from '../db';
 import { Plus, Minus, Star, UserPlus, Tag, Printer, ArrowLeft, Trash2, ChevronLeft, ChevronRight, X, CheckCircle, GitMerge, Undo2 } from 'lucide-react';
@@ -784,9 +784,6 @@ export default function OrderMenu({ tables, selectedTableId, onSelectTable, onUp
         }
       }
 
-      // Get atomic next bill number sequence
-      const currentSeq = await getNextBillNumber();
-
       const isCloudPrintSendingEnabled = shouldPrint && (localStorage.getItem('enableCloudPrintSending') !== 'false');
       const billTimestamp = Date.now();
       const billId = billTimestamp.toString() + (isCloudPrintSendingEnabled ? '' : '-nocp');
@@ -795,48 +792,28 @@ export default function OrderMenu({ tables, selectedTableId, onSelectTable, onUp
       const isMerged = mergedIds.length > 0;
       const billTableId = isMerged ? `${table.id}, ${mergedIds.join(', ')}` : table.id;
 
-      const normalizedCustPhone = customerPhone.trim() ? (normalizePhone(customerPhone) || customerPhone.trim()) : undefined;
-      const billRecord = {
-        id: billId,
+      // Single atomic Postgres transaction: sequence + bill + stock + POS customer + Khata credit
+      const { billNumber: currentSeq, billRecord } = await settleBillAtomic({
+        billId,
         tableId: billTableId,
         items: localOrders,
         subtotal,
         tax,
         total: finalTotal,
-        paymentMethod: paymentMethod,
+        paymentMethod,
         timestamp: billTimestamp,
-        billNumber: currentSeq,
         discount: discountVal,
         discountType,
         discountRate: discountAmount,
         discountReason: discountReason || undefined,
         customerName: customerName.trim() || undefined,
-        customerPhone: normalizedCustPhone,
+        customerPhone: customerPhone.trim() || undefined,
         data: {
           mergedTableIds: mergedIds,
           primaryTableId: table.id,
           shouldPrint: shouldPrint
         }
-      };
-
-      await db.bills.add(billRecord);
-
-      await deductStockForBill(billId, localOrders, currentSeq);
-
-      // Save/update customer in POS customer directory
-      if (customerName.trim() && customerPhone.trim()) {
-        await upsertPosCustomer(customerName.trim(), customerPhone.trim(), finalTotal);
-      }
-
-      if (paymentMethod === 'Credit') {
-        await recordCustomerCredit(
-          customerName,
-          customerPhone,
-          finalTotal,
-          billId,
-          currentSeq
-        );
-      }
+      });
 
       if (shouldPrint) {
         try {

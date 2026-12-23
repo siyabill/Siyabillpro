@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { DBMenuItem, db, getNextKotNumber, deductStockForBill, recordCustomerCredit, checkCustomerCreditLimit, normalizePhone, getNextBillNumber, upsertPosCustomer, findCustomerByPhone, enqueuePrintJob } from '../db';
+import { DBMenuItem, db, getNextKotNumber, settleBillAtomic, checkCustomerCreditLimit, normalizePhone, findCustomerByPhone, enqueuePrintJob } from '../db';
 import { calculateBillTotals } from '../utils/billingMath';
 import { useLiveQuery } from '../db';
 import { Plus, Minus, Printer, Save, UserPlus, Tag, Star, Trash2, ChevronLeft, ChevronRight, X, CheckCircle } from 'lucide-react';
@@ -540,15 +540,13 @@ export default function QuickBilling() {
         }
       }
 
-      // Get atomic next bill number sequence
-      const currentSeq = await getNextBillNumber();
-
       const isCloudPrintSendingEnabled = shouldPrint && (localStorage.getItem('enableCloudPrintSending') !== 'false');
       const billTimestamp = Date.now();
       const billId = billTimestamp.toString() + (isCloudPrintSendingEnabled ? '' : '-nocp');
-      const normalizedCustPhone = customerPhone.trim() ? (normalizePhone(customerPhone) || customerPhone.trim()) : '';
-      const billRecord = {
-        id: billId,
+
+      // Single atomic Postgres transaction: sequence + bill + stock + POS customer + Khata credit
+      const { billNumber: currentSeq, billRecord } = await settleBillAtomic({
+        billId,
         tableId: 'Quick',
         items: cart,
         subtotal,
@@ -556,27 +554,14 @@ export default function QuickBilling() {
         total,
         paymentMethod: paymentMethod === 'Credit' ? 'Credit' : paymentMethod,
         timestamp: billTimestamp,
-        billNumber: currentSeq,
         discount: discountVal,
         discountType,
         discountRate: discountAmount,
         discountReason: discountReason || undefined,
-        customerName: customerName.trim(),
-        customerPhone: normalizedCustPhone,
+        customerName: customerName.trim() || undefined,
+        customerPhone: customerPhone.trim() || undefined,
         data: { orderType, shouldPrint }
-      };
-      await db.bills.add(billRecord);
-
-      await deductStockForBill(billId, cart, currentSeq);
-
-      // Save/update customer in POS customer directory
-      if (customerName.trim() && customerPhone.trim()) {
-        await upsertPosCustomer(customerName.trim(), customerPhone.trim(), total);
-      }
-
-      if (paymentMethod === 'Credit') {
-        await recordCustomerCredit(customerName, customerPhone, total, billId, currentSeq);
-      }
+      });
 
       if (shouldPrint) {
         try {

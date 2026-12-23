@@ -161,37 +161,15 @@ export default function HelpSupport() {
   };
 
   const handleReplyToTicket = async (ticketId: string) => {
-    if (!(newReplyText[ticketId] || '').trim() || !supabase) return;
+    const cleanMsg = (newReplyText[ticketId] || '').trim();
+    if (!cleanMsg || !supabase) return;
     setIsReplying(true);
     try {
-      const ticket = tickets.find(t => t.id === ticketId);
-      if (!ticket) return;
-
-      const newReply = {
-        sender: 'user',
-        senderName: name || 'Restaurant Owner',
-        message: (newReplyText[ticketId] || '').trim(),
-        timestamp: new Date().toISOString()
-      };
-
-      const updatedReplies = [...(ticket.replies || []), newReply];
-
-      let userId = localStorage.getItem('activeUserId') || '';
-      if (!userId) {
-        const { data: { session } } = await supabase.auth.getSession();
-        userId = session?.user?.id || '';
-      }
-      if (!userId) throw new Error('Not authenticated');
-
-      const { error } = await supabase
-        .from('support_tickets')
-        .update({
-          replies: updatedReplies,
-          status: 'open', // Re-open or mark as open for admin view
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', ticketId)
-        .eq('app_user_id', userId);
+      const { error } = await supabase.rpc('append_ticket_reply', {
+        p_ticket_id: ticketId,
+        p_message: cleanMsg,
+        p_sender_name: name || 'Restaurant Owner'
+      });
 
       if (error) throw error;
 

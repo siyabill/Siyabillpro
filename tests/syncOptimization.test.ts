@@ -55,6 +55,7 @@ import {
   POLL_INTERVAL_REALTIME_MS,
   POLL_INTERVAL_FALLBACK_MS,
   MAX_POLL_BACKOFF_MS,
+  BILLS_INITIAL_SYNC_DAYS,
   computeNextPollDelayMs,
   pullTable,
 } from '../src/db/sync';
@@ -85,6 +86,7 @@ describe('Sync Polling & Deduplication Optimization', () => {
       select: vi.fn().mockReturnThis(),
       eq: vi.fn().mockReturnThis(),
       gt: vi.fn().mockReturnThis(),
+      gte: vi.fn().mockReturnThis(),
       order: vi.fn().mockReturnThis(),
       range: vi.fn(() => queryPromise),
     };
@@ -103,11 +105,37 @@ describe('Sync Polling & Deduplication Optimization', () => {
     expect(fromMock).toHaveBeenCalledTimes(1);
   });
 
+  it('caps initial bills sync to last 90 days when no last_sync cursor exists', async () => {
+    const gteMock = vi.fn().mockReturnThis();
+    const queryBuilder = {
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      gt: vi.fn().mockReturnThis(),
+      gte: gteMock,
+      order: vi.fn().mockReturnThis(),
+      range: vi.fn().mockResolvedValue({ data: [], error: null }),
+    };
+    fromMock.mockReturnValue(queryBuilder);
+
+    const before = Date.now();
+    const ok = await pullTable('bills', 'user-1');
+    const after = Date.now();
+
+    expect(ok).toBe(true);
+    expect(gteMock).toHaveBeenCalledTimes(1);
+    const [col, cutoff] = gteMock.mock.calls[0];
+    expect(col).toBe('timestamp');
+    const expectedWindow = BILLS_INITIAL_SYNC_DAYS * 24 * 60 * 60 * 1000;
+    expect(cutoff).toBeGreaterThanOrEqual(before - expectedWindow - 1000);
+    expect(cutoff).toBeLessThanOrEqual(after - expectedWindow + 1000);
+  });
+
   it('returns false on Supabase error so auto-poll can back off', async () => {
     const queryBuilder = {
       select: vi.fn().mockReturnThis(),
       eq: vi.fn().mockReturnThis(),
       gt: vi.fn().mockReturnThis(),
+      gte: vi.fn().mockReturnThis(),
       order: vi.fn().mockReturnThis(),
       range: vi.fn().mockResolvedValue({ data: null, error: { message: 'PGRST003 timeout' } }),
     };

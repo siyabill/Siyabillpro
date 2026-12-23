@@ -1,20 +1,55 @@
 import { supabase } from '../supabase';
 
 /**
- * Generates an ECDSA P-256 license signature strictly server-side via the
- * Supabase Edge Function `sign-license` (which reads LICENSE_PRIVATE_KEY secret).
+ * Atomically signs an ECDSA P-256 license key AND persists it in `public.licenses`
+ * via the `sign-license` v5 Edge Function (zero untracked signed keys).
  */
-export async function generateSignature(planCode: string, expiry: number, restaurantCode: string): Promise<string> {
+export async function signAndCreateLicense(
+  planCode: string,
+  expiry: number,
+  restaurantCode: string
+): Promise<{ signature: string; licenseKey: string; license: License }> {
   const { data, error } = await supabase.functions.invoke('sign-license', {
     body: { planCode, expiry, restaurantCode }
   });
 
-  if (error || !data?.signature) {
+  if (error || !data?.licenseKey || !data?.license) {
     throw new Error(
-      error?.message || data?.error || 'sign-license Edge Function unavailable. Deploy sign-license and set LICENSE_PRIVATE_KEY secret.'
+      error?.message || data?.error || 'sign-license Edge Function unavailable or failed to persist license.'
     );
   }
-  return data.signature;
+  return {
+    signature: data.signature,
+    licenseKey: data.licenseKey,
+    license: data.license as License
+  };
+}
+
+/**
+ * Atomically signs an ECDSA P-256 license key AND approves the pending payment_request
+ * inside `sign-license` v5 using the caller's verified Super Admin JWT.
+ */
+export async function signAndApprovePaymentRequest(params: {
+  planCode: string;
+  expiry: number;
+  restaurantCode: string;
+  paymentRequestId: string;
+  durationDays: number;
+  adminNotes: string | null;
+}): Promise<{ signature: string; licenseKey: string }> {
+  const { data, error } = await supabase.functions.invoke('sign-license', {
+    body: params
+  });
+
+  if (error || !data?.licenseKey || !data?.approved) {
+    throw new Error(
+      error?.message || data?.error || 'Failed to sign and approve payment request.'
+    );
+  }
+  return {
+    signature: data.signature,
+    licenseKey: data.licenseKey
+  };
 }
 
 export interface ConfirmConfig {

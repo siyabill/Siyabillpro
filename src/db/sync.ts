@@ -26,6 +26,7 @@ export const addSyncStatusListener = (callback: (status: 'synced' | 'syncing' | 
 };
 
 const activeTablePulls = new Map<string, Promise<boolean>>();
+export const BILLS_INITIAL_SYNC_DAYS = 90;
 let activeFullPull: Promise<void> | null = null;
 let initializedUserId: string | null = null;
 let initInFlightUserId: string | null = null;
@@ -73,11 +74,19 @@ export const pullTable = async (tableName: string, userId: string): Promise<bool
     const limit = 1000;
     let hasError = false;
 
+    // Cap initial bills pull to last 90 days so boot stays fast & low-egress at 6L+ bills scale
+    const initialBillsCutoffMs =
+      tableName === 'bills' && !lastSync
+        ? Date.now() - BILLS_INITIAL_SYNC_DAYS * 24 * 60 * 60 * 1000
+        : null;
+
     while (true) {
       const { data, error } = await runWithJwtRefresh(() => {
         let query = supabase!.from(tableName).select('*').eq('app_user_id', userId);
         if (lastSync) {
           query = query.gt('updated_at', lastSync);
+        } else if (initialBillsCutoffMs !== null) {
+          query = query.gte('timestamp', initialBillsCutoffMs);
         }
         return query.order('updated_at', { ascending: true }).range(from, from + limit - 1);
       });

@@ -609,58 +609,41 @@ class SupabaseService {
                 : 'M01';
     final expiryTimestamp = DateTime.now().add(Duration(days: expiryDays)).millisecondsSinceEpoch;
 
-    String signatureKey = '';
-
     if (_useMock) {
       await Future.delayed(const Duration(seconds: 1));
-      signatureKey = await _cryptoService.signLicenseLocally(
+      final mockSignature = await _cryptoService.signLicenseLocally(
         planCode: planCode,
         expiry: expiryTimestamp,
         restaurantCode: restaurantCode,
       );
+      final mockLicense = LicenseModel(
+        id: 'lic-${DateTime.now().millisecondsSinceEpoch}',
+        licenseKey: 'RESPOS-$planCode-$expiryTimestamp-$mockSignature',
+        planType: planType,
+        expiryDays: expiryDays,
+        status: 'active',
+        restaurantCode: restaurantCode,
+        createdAt: DateTime.now(),
+      );
+      _mockLicenses.insert(0, mockLicense);
+      return mockLicense;
     } else {
-      try {
-        final response = await Supabase.instance.client.functions.invoke(
-          'sign-license',
-          body: {
-            'planCode': planCode,
-            'expiry': expiryTimestamp,
-            'restaurantCode': restaurantCode,
-          },
-        );
-        signatureKey = response.data['signature'] as String;
-      } catch (e) {
-        // Cryptographic P-256 local signature fallback
-        signatureKey = await _cryptoService.signLicenseLocally(
-          planCode: planCode,
-          expiry: expiryTimestamp,
-          restaurantCode: restaurantCode,
-        );
+      final response = await Supabase.instance.client.functions.invoke(
+        'sign-license',
+        body: {
+          'planCode': planCode,
+          'expiry': expiryTimestamp,
+          'restaurantCode': restaurantCode,
+        },
+      );
+      final licenseData = response.data?['license'];
+      if (licenseData is Map<String, dynamic>) {
+        return LicenseModel.fromJson(licenseData);
       }
-    }
-
-    final keySignature = 'RESPOS-$planCode-$expiryTimestamp-$signatureKey';
-
-    final newLicense = LicenseModel(
-      id: _useMock ? 'lic-${DateTime.now().millisecondsSinceEpoch}' : '',
-      licenseKey: keySignature,
-      planType: planType,
-      expiryDays: expiryDays,
-      status: 'active',
-      restaurantCode: restaurantCode,
-      createdAt: DateTime.now(),
-    );
-
-    if (_useMock) {
-      _mockLicenses.insert(0, newLicense);
-      return newLicense;
-    } else {
-      final response = await Supabase.instance.client
-          .from('licenses')
-          .insert(newLicense.toJson())
-          .select()
-          .single();
-      return LicenseModel.fromJson(response);
+      throw Exception(
+        response.data?['error'] ??
+            'sign-license did not return a persisted license record.',
+      );
     }
   }
 

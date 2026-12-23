@@ -1,6 +1,13 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.105.4';
 
 const VALID_PLAN_CODES = new Set(['M01', 'M06', 'Y01', 'LIF']);
+const PLAN_CODE_TO_TYPE: Record<string, string> = {
+  M01: 'monthly',
+  M06: 'half-yearly',
+  Y01: 'yearly',
+  LIF: 'lifetime',
+};
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const RESTAURANT_CODE_REGEX = /^[A-Z0-9]{2,12}(-[A-Z0-9]{2,12})?$/;
 const BEARER_TOKEN_REGEX = /^Bearer\s+(\S+)$/i;
 const DIGITS_ONLY_REGEX = /^\d+$/;
@@ -323,39 +330,107 @@ Deno.serve(async (req: Request): Promise<Response> => {
       .join('')
       .toUpperCase();
 
-    // Best-effort audit log; failure never blocks license signing.
-    const supabaseServiceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
-    if (supabaseServiceRoleKey) {
-      try {
-        const adminClient = createClient(supabaseUrl, supabaseServiceRoleKey, {
-          auth: {
-            persistSession: false,
-            autoRefreshToken: false,
-            detectSessionInUrl: false,
-          },
+    // Atomic persistence: every signed key is either inserted into public.licenses
+    // or atomically attached to a pending payment_request approval (zero untracked keys).
+    const fullKey = `RESPOS-${cleanPlan}-${expiryNum}-${signature}`;
+    const rawPaymentRequestId = typeof payload.paymentRequestId === 'string'
+      ? payload.paymentRequestId.trim()
+      : '';
+    const hasPaymentRequest = rawPaymentRequestId.length > 0;
+
+    if (hasPaymentRequest) {
+      if (!UUID_REGEX.test(rawPaymentRequestId)) {
+        return jsonResponse({ error: 'Bad Request: Invalid paymentRequestId' }, 400, corsHeaders);
+      }
+      const rawDurationDays = Number(payload.durationDays);
+      const fallbackDays = Math.max(1, Math.round((expiryNum - nowMs) / (24 * 60 * 60 * 1000)));
+      const safeDurationDays = Number.isFinite(rawDurationDays) && rawDurationDays > 0
+        ? Math.min(Math.round(rawDurationDays), 36500)
+        : Math.min(fallbackDays, 36500);
+      const rawNotes = typeof payload.adminNotes === 'string' ? payload.adminNotes.trim().slice(0, 500) : '';
+
+      const { error: approveError } = await supabaseClient.rpc('admin_process_payment_request', {
+        p_request_id: rawPaymentRequestId,
+        p_action: 'approve',
+        p_license_key: fullKey,
+        p_duration_days: safeDurationDays,
+        p_admin_notes: rawNotes || null,
+      });
+
+      if (approveError) {
+        console.error('Failed to approve payment request atomically:', {
+          code: approveError.code,
+          message: approveError.message,
         });
-        const { error: auditError } = await adminClient.rpc('log_security_event', {
-          p_actor_id: user.id,
-          p_action: 'license_signed',
-          p_target_table: 'licenses',
-          p_target_id: cleanCode,
-          p_metadata: { plan_code: cleanPlan, expiry: expiryNum },
-        });
-        if (auditError) {
-          console.warn('Audit log RPC returned an error', {
-            code: auditError.code,
-            message: auditError.message,
-          });
-        }
-      } catch (auditErr) {
-        console.warn(
-          'Audit log RPC failed:',
-          auditErr instanceof Error ? auditErr.message : 'Unknown error',
+        return jsonResponse(
+          { error: approveError.code === '42501' ? 'Forbidden' : 'Failed to approve payment request' },
+          approveError.code === '42501' ? 403 : 400,
+          corsHeaders,
         );
       }
+
+      return jsonResponse({ signature, licenseKey: fullKey, approved: true }, 200, corsHeaders);
     }
 
-    return jsonResponse({ signature }, 200, corsHeaders);
+    const supabaseServiceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    if (!supabaseServiceRoleKey) {
+      console.error('Server misconfiguration: missing service role key for atomic license insert');
+      return jsonResponse({ error: 'Internal server error' }, 500, corsHeaders);
+    }
+
+    const adminClient = createClient(supabaseUrl, supabaseServiceRoleKey, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
+      },
+    });
+
+    const expiryDays = Math.max(1, Math.round((expiryNum - nowMs) / (24 * 60 * 60 * 1000)));
+    const { data: insertedLicense, error: insertError } = await adminClient
+      .from('licenses')
+      .insert({
+        license_key: fullKey,
+        plan_type: PLAN_CODE_TO_TYPE[cleanPlan] ?? 'monthly',
+        expiry_days: expiryDays,
+        status: 'active',
+        restaurant_code: cleanCode,
+        created_by: user.id,
+      })
+      .select()
+      .single();
+
+    if (insertError || !insertedLicense) {
+      console.error('Atomic license insert failed:', {
+        code: insertError?.code,
+        message: insertError?.message,
+      });
+      return jsonResponse({ error: 'Failed to persist generated license' }, 500, corsHeaders);
+    }
+
+    // Best-effort audit log; failure never blocks persisted license response.
+    try {
+      const { error: auditError } = await adminClient.rpc('log_security_event', {
+        p_actor_id: user.id,
+        p_action: 'license_signed',
+        p_target_table: 'licenses',
+        p_target_id: cleanCode,
+        p_metadata: { plan_code: cleanPlan, expiry: expiryNum, license_id: insertedLicense.id },
+      });
+      if (auditError) {
+        console.warn('Audit log RPC returned an error', {
+          code: auditError.code,
+          message: auditError.message,
+        });
+      }
+    } catch (auditErr) {
+      console.warn(
+        'Audit log RPC failed:',
+        auditErr instanceof Error ? auditErr.message : 'Unknown error',
+      );
+    }
+
+    return jsonResponse({ signature, licenseKey: fullKey, license: insertedLicense }, 200, corsHeaders);
   } catch (err) {
     console.error('Unhandled error in sign-license:', err);
     return jsonResponse({ error: 'Internal server error' }, 500, corsHeaders);

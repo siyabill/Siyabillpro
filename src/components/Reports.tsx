@@ -1,5 +1,6 @@
 import { useState, useMemo, useEffect, useCallback } from 'react';
-import { useLiveQuery, db, cancelBill } from '../db';
+import { useLiveQuery, db, cancelBill, supabase, getUserId } from '../db';
+import { BILLS_INITIAL_SYNC_DAYS } from '../db/sync';
 import { useToast } from './Toast';
 import { ThermalPrinter } from '../printer';
 import { 
@@ -156,11 +157,166 @@ export default function Reports() {
     return new Date(ts).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
   };
 
-  const backendStats = useMemo(() => {
-    return calculateBackendStats(bills, startDate, endDate);
-  }, [bills, startDate, endDate]);
+  // Summary-powered cloud reporting for ranges beyond local 90-day bills sync cache
+  const isHistoricalCloudRange = useMemo(() => {
+    const startParts = startDate.split('-').map(Number);
+    if (startParts.length !== 3) return false;
+    const startMs = new Date(startParts[0], startParts[1] - 1, startParts[2], 0, 0, 0, 0).getTime();
+    const cutoffMs = Date.now() - BILLS_INITIAL_SYNC_DAYS * 24 * 60 * 60 * 1000;
+    return startMs < cutoffMs;
+  }, [startDate]);
 
-  const isStatsLoading = !bills;
+  const [cloudSummaryStats, setCloudSummaryStats] = useState<any | null>(null);
+  const [cloudSummaryLoading, setCloudSummaryLoading] = useState(false);
+
+  useEffect(() => {
+    if (!isHistoricalCloudRange || !supabase || !navigator.onLine) {
+      setCloudSummaryStats(null);
+      return;
+    }
+    const uid = getUserId();
+    if (!uid) {
+      setCloudSummaryStats(null);
+      return;
+    }
+
+    let cancelled = false;
+    const fetchCloudSummary = async () => {
+      setCloudSummaryLoading(true);
+      try {
+        const startParts = startDate.split('-').map(Number);
+        const endParts = endDate.split('-').map(Number);
+        const startOfDay = new Date(startParts[0], startParts[1] - 1, startParts[2], 0, 0, 0, 0).getTime();
+        const endOfDay = new Date(endParts[0], endParts[1] - 1, endParts[2], 23, 59, 59, 999).getTime();
+
+        const [summaryRes, rpcRes] = await Promise.all([
+          supabase!
+            .from('daily_sales_summary')
+            .select('sale_date, bill_count, total_sales, total_subtotal, total_tax, total_discount, payment_breakdown')
+            .eq('app_user_id', uid)
+            .gte('sale_date', startDate)
+            .lte('sale_date', endDate)
+            .order('sale_date', { ascending: false }),
+          supabase!.rpc('get_reports_stats', {
+            start_ts: startOfDay,
+            end_ts: endOfDay,
+            uid
+          })
+        ]);
+
+        if (cancelled) return;
+        const rows = !summaryRes.error && Array.isArray(summaryRes.data) ? summaryRes.data : [];
+        const rpcData = !rpcRes.error && rpcRes.data ? rpcRes.data : null;
+
+        if (rows.length === 0 && !rpcData) {
+          setCloudSummaryStats(null);
+          return;
+        }
+
+        const dailyStatsMap: Record<string, { orders: number; subtotal: number; discount: number; tax: number; sales: number; timestamp: number }> = {};
+        const paymentTotals: Record<string, number> = {};
+        let sumSales = 0;
+        let sumOrders = 0;
+        let sumSub = 0;
+        let sumTax = 0;
+        let sumDisc = 0;
+        let sumUnpaid = 0;
+
+        for (const row of rows) {
+          const dParts = String(row.sale_date).split('-').map(Number);
+          const rowTs = dParts.length === 3 ? new Date(dParts[0], dParts[1] - 1, dParts[2]).getTime() : 0;
+          const label = formatDateStr(String(row.sale_date));
+          const rSales = Number(row.total_sales || 0);
+          const rOrders = Number(row.bill_count || 0);
+          const rSub = Number(row.total_subtotal || 0);
+          const rTax = Number(row.total_tax || 0);
+          const rDisc = Number(row.total_discount || 0);
+
+          dailyStatsMap[label] = {
+            orders: rOrders,
+            subtotal: rSub,
+            discount: rDisc,
+            tax: rTax,
+            sales: rSales,
+            timestamp: rowTs
+          };
+          sumSales += rSales;
+          sumOrders += rOrders;
+          sumSub += rSub;
+          sumTax += rTax;
+          sumDisc += rDisc;
+
+          const pb = (row.payment_breakdown || {}) as Record<string, unknown>;
+          for (const [method, val] of Object.entries(pb)) {
+            const amt = Number(val || 0);
+            paymentTotals[method] = (paymentTotals[method] || 0) + amt;
+            if (method === 'Credit' || method === 'Udhar' || method === 'Unpaid') {
+              sumUnpaid += amt;
+            }
+          }
+        }
+
+        const itemStatsMap = (rpcData?.itemStats || {}) as Record<string, { qty: number; revenue: number; category: string }>;
+        const categoryStatsMap: Record<string, { qty: number; revenue: number }> = {};
+        for (const item of Object.values(itemStatsMap)) {
+          const cat = item.category || 'Uncategorized';
+          if (!categoryStatsMap[cat]) categoryStatsMap[cat] = { qty: 0, revenue: 0 };
+          categoryStatsMap[cat].qty += Number(item.qty || 0);
+          categoryStatsMap[cat].revenue += Number(item.revenue || 0);
+        }
+
+        const weekdayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+        const weekdayMap: Record<string, { day: string; sales: number; orders: number; count: number }> = {};
+        weekdayNames.forEach(day => {
+          weekdayMap[day] = { day, sales: 0, orders: 0, count: 1 };
+        });
+        for (const row of rows) {
+          const dParts = String(row.sale_date).split('-').map(Number);
+          if (dParts.length === 3) {
+            const dayName = weekdayNames[new Date(dParts[0], dParts[1] - 1, dParts[2]).getDay()];
+            if (weekdayMap[dayName]) {
+              weekdayMap[dayName].sales += Number(row.total_sales || 0);
+              weekdayMap[dayName].orders += Number(row.bill_count || 0);
+            }
+          }
+        }
+
+        setCloudSummaryStats({
+          totalSales: rows.length > 0 ? Math.max(0, sumSales - sumUnpaid) : Number(rpcData?.totalSales || 0),
+          totalOrders: rows.length > 0 ? sumOrders : Number(rpcData?.totalOrders || 0),
+          subTotal: rows.length > 0 ? sumSub : Number(rpcData?.subTotal || 0),
+          totalTax: rows.length > 0 ? sumTax : Number(rpcData?.totalTax || 0),
+          totalDiscount: rows.length > 0 ? sumDisc : Number(rpcData?.totalDiscount || 0),
+          totalUnpaid: sumUnpaid,
+          paymentStats: rows.length > 0 ? paymentTotals : (rpcData?.paymentStats || {}),
+          dailyStats: rows.length > 0 ? dailyStatsMap : (rpcData?.dailyStats || {}),
+          hourlyStats: rpcData?.hourlyStats || {},
+          itemStats: itemStatsMap,
+          categoryStats: categoryStatsMap,
+          weekdayStats: Object.values(weekdayMap)
+        });
+      } catch (err) {
+        console.error('[Reports] Failed to load cloud summary stats:', err);
+        if (!cancelled) setCloudSummaryStats(null);
+      } finally {
+        if (!cancelled) setCloudSummaryLoading(false);
+      }
+    };
+
+    void fetchCloudSummary();
+    return () => {
+      cancelled = true;
+    };
+  }, [isHistoricalCloudRange, startDate, endDate]);
+
+  const backendStats = useMemo(() => {
+    if (isHistoricalCloudRange && cloudSummaryStats) {
+      return cloudSummaryStats;
+    }
+    return calculateBackendStats(bills, startDate, endDate);
+  }, [bills, startDate, endDate, isHistoricalCloudRange, cloudSummaryStats]);
+
+  const isStatsLoading = !bills || (isHistoricalCloudRange && cloudSummaryLoading);
 
   const totalSales = backendStats.totalSales;
   const totalOrders = backendStats.totalOrders;
@@ -715,7 +871,14 @@ export default function Reports() {
                 <BarChart3 size={20} className="text-white" />
               </div>
               <div>
-                <h1 className="text-xl font-black text-gray-900 dark:text-slate-100 tracking-tight">Reports & Analytics</h1>
+                <h1 className="text-xl font-black text-gray-900 dark:text-slate-100 tracking-tight flex items-center gap-2">
+                  Reports & Analytics
+                  {isHistoricalCloudRange && cloudSummaryStats && (
+                    <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/30">
+                      Cloud Summary
+                    </span>
+                  )}
+                </h1>
                 <p className="text-xs font-semibold text-gray-400 dark:text-slate-500 -mt-0.5">{startDate === endDate ? formatDateStr(startDate) : `${formatDateStr(startDate)} — ${formatDateStr(endDate)}`}</p>
               </div>
             </div>
