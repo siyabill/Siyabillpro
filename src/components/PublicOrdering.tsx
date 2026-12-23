@@ -1,8 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
-import { QRCodeSVG } from 'qrcode.react';
 import { supabase } from '../supabase';
 import { DBMenuItem, DBCategory } from '../db/types';
-import { Plus, Minus, Search, ShoppingBag, Utensils, CheckCircle, ChevronRight, Globe, XCircle } from 'lucide-react';
+import { Plus, Minus, Search, ShoppingBag, Utensils, CheckCircle, ChevronRight, XCircle } from 'lucide-react';
 
 interface Props {
   restaurantCode: string;
@@ -18,21 +17,11 @@ interface CartItem {
 export default function PublicOrdering({ restaurantCode, tableId, isOnline }: Props) {
   const [pin, setPin] = useState('');
   const [verifiedPin, setVerifiedPin] = useState('');
-  const [isVerified, setIsVerified] = useState(!tableId);
+  const [isVerified, setIsVerified] = useState(false);
   const [pinError, setPinError] = useState('');
   const [verifying, setVerifying] = useState(false);
 
-  const [restaurantUpiId, setRestaurantUpiId] = useState('');
-  const [orderType, setOrderType] = useState<'delivery' | 'takeaway'>('delivery');
-  const [deliveryAddress, setDeliveryAddress] = useState('');
-  const [pickupTime, setPickupTime] = useState('');
-
-  const [onlineDeliveryEnabled, setOnlineDeliveryEnabled] = useState(true);
-  const [onlineTakeawayEnabled, setOnlineTakeawayEnabled] = useState(true);
-
-  const [activeOrderId, setActiveOrderId] = useState<string | null>(() => localStorage.getItem('lastOnlineOrderId'));
-  const [trackedOrder, setTrackedOrder] = useState<any>(null);
-  const [activeMobileTab, setActiveMobileTab] = useState<'menu' | 'search' | 'cart' | 'track'>('menu');
+  const [activeMobileTab, setActiveMobileTab] = useState<'menu' | 'search' | 'cart'>('menu');
 
   const [restaurantName, setRestaurantName] = useState('Siya Bill');
   const [menuItems, setMenuItems] = useState<DBMenuItem[]>([]);
@@ -80,59 +69,6 @@ export default function PublicOrdering({ restaurantCode, tableId, isOnline }: Pr
       setTimeout(() => searchInputRef.current?.focus(), 100);
     }
   }, [activeMobileTab]);
-
-  // Poll order status via non-PII RPC (zero direct table access or Realtime)
-  useEffect(() => {
-    if (!activeOrderId || !supabase) return;
-    const client = supabase;
-    let cancelled = false;
-    let pollInterval: ReturnType<typeof setInterval> | null = null;
-    const TERMINAL_STATUSES = new Set(['delivered', 'rejected', 'cancelled']);
-
-    const stopPolling = () => {
-      if (pollInterval) {
-        clearInterval(pollInterval);
-        pollInterval = null;
-      }
-    };
-
-    const fetchOrder = async () => {
-      if (cancelled) return;
-      const { data: rpcOrder, error: rpcErr } = await client.rpc('get_public_order_status', {
-        p_order_id: activeOrderId
-      });
-      if (cancelled) return;
-      if (rpcErr) {
-        console.error('Failed to fetch tracked order:', rpcErr);
-        return;
-      }
-      if (rpcOrder) {
-        setTrackedOrder(rpcOrder);
-        if (TERMINAL_STATUSES.has(rpcOrder.status)) {
-          stopPolling();
-        }
-      } else {
-        stopPolling();
-        setActiveOrderId(null);
-        localStorage.removeItem('lastOnlineOrderId');
-      }
-    };
-    fetchOrder();
-
-    pollInterval = setInterval(fetchOrder, 15000);
-
-    return () => {
-      cancelled = true;
-      stopPolling();
-    };
-  }, [activeOrderId]);
-
-  // Load menu automatically if verified
-  useEffect(() => {
-    if (isVerified) {
-      loadMenuAndCategories();
-    }
-  }, [isVerified]);
 
   // 1. PIN verification
   const handleVerifyPin = async (e: React.FormEvent) => {
@@ -188,17 +124,6 @@ export default function PublicOrdering({ restaurantCode, tableId, isOnline }: Pr
       }
 
       setRestaurantName(pubInfo.restaurant_name || 'Restaurant');
-      setRestaurantUpiId(pubInfo.upi_id || '');
-      const isDeliveryOn = pubInfo.online_delivery_enabled !== false;
-      const isTakeawayOn = pubInfo.online_takeaway_enabled !== false;
-
-      setOnlineDeliveryEnabled(isDeliveryOn);
-      setOnlineTakeawayEnabled(isTakeawayOn);
-      if (!isDeliveryOn && isTakeawayOn) {
-        setOrderType('takeaway');
-      } else {
-        setOrderType('delivery');
-      }
 
       const { data: menuData, error: menuRpcErr } = await supabase.rpc('get_public_restaurant_menu', {
         p_restaurant_code: restaurantCode
@@ -226,7 +151,7 @@ export default function PublicOrdering({ restaurantCode, tableId, isOnline }: Pr
       const rawCats: any[] = Array.isArray(menuData.categories) ? menuData.categories : [];
       const parsedCats: DBCategory[] = rawCats
         .map(r => ({ id: r.id, name: r.name }))
-        .filter(c => c.name && c.name.trim() !== ''); // Filter out empty category names
+        .filter(c => c.name && c.name.trim() !== '');
 
       setMenuItems(parsedMenu);
       setCategories(parsedCats);
@@ -275,7 +200,7 @@ export default function PublicOrdering({ restaurantCode, tableId, isOnline }: Pr
       id: `${variantModalItem.id}-${variant.name}`,
       name: `${variantModalItem.name} (${variant.name})`,
       price: Number(variant.price),
-      variants: [] // Clear sub-variants list
+      variants: []
     };
     addToCart(variantItem);
     setVariantModalItem(null);
@@ -284,32 +209,13 @@ export default function PublicOrdering({ restaurantCode, tableId, isOnline }: Pr
   const totalCartItems = cart.reduce((sum, i) => sum + i.quantity, 0);
   const cartSubtotal = cart.reduce((sum, i) => sum + (i.menuItem.price * i.quantity), 0);
 
-  // 4. Place Order
+  // 4. Place Table Order
   const handlePlaceOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (cart.length === 0) return;
     if (!customerName.trim() || !customerPhone.trim()) {
       alert('Please enter your name and phone number.');
       return;
-    }
-
-    // ── Device-level rate limit (Layer 4 — localStorage) ──────────────────
-    // Only for online takeaway/delivery orders (table orders use PIN system)
-    if (!tableId) {
-      const RL_KEY = 'siyabill_order_timestamps';
-      const MAX_PER_HOUR = 10;
-      const now = Date.now();
-      const oneHourAgo = now - 60 * 60 * 1000;
-      let timestamps: number[] = JSON.parse(localStorage.getItem(RL_KEY) || '[]');
-      // Remove entries older than 1 hour
-      timestamps = timestamps.filter(t => t > oneHourAgo);
-      if (timestamps.length >= MAX_PER_HOUR) {
-        alert('Too many orders from this device. Please try again after some time.');
-        return;
-      }
-      // Record this attempt (committed after successful insert)
-      timestamps.push(now);
-      localStorage.setItem(RL_KEY, JSON.stringify(timestamps));
     }
 
     setPlacingOrder(true);
@@ -320,115 +226,55 @@ export default function PublicOrdering({ restaurantCode, tableId, isOnline }: Pr
       return;
     }
 
-    if (tableId) {
-      // Verify PIN again before placing the order to prevent ordering after session ends (bill settlement)
-      try {
-        const { data: isPinStillValid, error: pinCheckError } = await supabase.rpc('verify_table_pin', {
-          p_restaurant_code: restaurantCode,
-          p_table_id: tableId,
-          p_pin: verifiedPin
-        });
+    // Verify PIN again before placing the order to prevent ordering after session ends (bill settlement)
+    try {
+      const { data: isPinStillValid, error: pinCheckError } = await supabase.rpc('verify_table_pin', {
+        p_restaurant_code: restaurantCode,
+        p_table_id: tableId,
+        p_pin: verifiedPin
+      });
 
-        if (pinCheckError) throw pinCheckError;
+      if (pinCheckError) throw pinCheckError;
 
-        if (isPinStillValid !== true) {
-          alert('This dining session has ended. Please scan the QR code again or ask the waiter for the new table PIN.');
-          setIsVerified(false);
-          setVerifiedPin('');
-          setPin('');
-          setCart([]);
-          setPlacingOrder(false);
-          return;
-        }
-      } catch (err) {
-        console.error('Pre-order PIN verification failed:', err);
-        alert('Security verification failed. Please try again.');
+      if (isPinStillValid !== true) {
+        alert('This dining session has ended. Please scan the QR code again or ask the waiter for the new table PIN.');
+        setIsVerified(false);
+        setVerifiedPin('');
+        setPin('');
+        setCart([]);
         setPlacingOrder(false);
         return;
       }
+    } catch (err) {
+      console.error('Pre-order PIN verification failed:', err);
+      alert('Security verification failed. Please try again.');
+      setPlacingOrder(false);
+      return;
     }
 
     try {
-      if (tableId) {
-        const orderItemsPayload = cart.map(item => ({
-          menuItem: {
-            id: item.menuItem.id,
-            name: item.menuItem.name,
-            price: item.menuItem.price,
-            category: item.menuItem.category,
-            printerTarget: item.menuItem.printerTarget || 'kitchen'
-          },
-          quantity: item.quantity
-        }));
+      const orderItemsPayload = cart.map(item => ({
+        menuItem: {
+          id: item.menuItem.id,
+          name: item.menuItem.name,
+          price: item.menuItem.price,
+          category: item.menuItem.category,
+          printerTarget: item.menuItem.printerTarget || 'kitchen'
+        },
+        quantity: item.quantity
+      }));
 
-        const { error: rpcErr } = await supabase.rpc('create_public_self_order', {
-          p_restaurant_code: restaurantCode,
-          p_table_id: String(tableId),
-          p_pin: verifiedPin,
-          p_customer_name: customerName,
-          p_customer_phone: customerPhone,
-          p_items: orderItemsPayload
-        });
+      const { error: rpcErr } = await supabase.rpc('create_public_self_order', {
+        p_restaurant_code: restaurantCode,
+        p_table_id: String(tableId),
+        p_pin: verifiedPin,
+        p_customer_name: customerName,
+        p_customer_phone: customerPhone,
+        p_items: orderItemsPayload
+      });
 
-        if (rpcErr) {
-          throw rpcErr;
-        }
-      } else {
-        // Enforce validations for online order types
-        if (orderType === 'delivery' && !deliveryAddress.trim()) {
-          alert('Please enter a delivery address.');
-          setPlacingOrder(false);
-          return;
-        }
-        if (orderType === 'takeaway' && !pickupTime.trim()) {
-          alert('Please enter your pickup time.');
-          setPlacingOrder(false);
-          return;
-        }
-
-        const orderItemsPayload = cart.map(item => ({
-          menuItem: {
-            id: item.menuItem.id,
-            name: item.menuItem.name,
-            price: item.menuItem.price,
-            category: item.menuItem.category,
-            printerTarget: item.menuItem.printerTarget || 'kitchen'
-          },
-          quantity: item.quantity
-        }));
-
-        const { data: rpcOrder, error: rpcOrderErr } = await supabase.rpc('create_public_online_order', {
-          p_restaurant_code: restaurantCode,
-          p_customer_name: customerName,
-          p_customer_phone: customerPhone,
-          p_order_type: orderType,
-          p_delivery_address: orderType === 'delivery' ? deliveryAddress.trim() : null,
-          p_pickup_time: orderType === 'takeaway' ? pickupTime.trim() : null,
-          p_items: orderItemsPayload,
-          p_client_ip: null
-        });
-
-        if (rpcOrderErr) {
-          throw rpcOrderErr;
-        }
-        const createdOrderId: string | null = rpcOrder?.id || null;
-        if (!createdOrderId) {
-          throw new Error('Failed to create order.');
-        }
-
-        if (createdOrderId) {
-          localStorage.setItem('lastOnlineOrderId', createdOrderId);
-          setActiveOrderId(createdOrderId);
-          setActiveMobileTab('track');
-
-          const validUpi = /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z0-9]{2,64}$/.test((restaurantUpiId || '').trim())
-            ? restaurantUpiId.trim()
-            : '';
-          if (validUpi) {
-            const upiUrl = `upi://pay?pa=${encodeURIComponent(validUpi)}&pn=${encodeURIComponent(restaurantName)}&am=${cartSubtotal.toFixed(2)}&cu=INR`;
-            window.location.href = upiUrl;
-          }
-        }
+      if (rpcErr) {
+        throw rpcErr;
       }
 
       setOrderSuccess(true);
@@ -446,6 +292,56 @@ export default function PublicOrdering({ restaurantCode, tableId, isOnline }: Pr
     const matchesSearch = item.name.toLowerCase().includes(searchQuery.toLowerCase());
     return matchesCategory && matchesSearch;
   });
+
+  const renderMenuCard = (item: DBMenuItem) => {
+    const cartQty = cart.find(i => i.menuItem.id === item.id)?.quantity || 0;
+    const hasActiveVariants = item.variants && item.variants.filter((v: any) => v.isActive !== false).length > 0;
+    return (
+      <div key={item.id} className="bg-white border border-gray-100 rounded-2xl px-4 py-3.5 flex justify-between items-center shadow-sm transition-all duration-150 gap-3">
+        <div className="flex flex-col gap-1 min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            {item.dietary && (
+              <span className={`w-4 h-4 border-[1.5px] flex items-center justify-center shrink-0 rounded ${item.dietary === 'veg' ? 'border-green-600' : 'border-red-600'}`}>
+                <span className={`w-2 h-2 rounded-full ${item.dietary === 'veg' ? 'bg-green-600' : 'bg-red-600'}`} />
+              </span>
+            )}
+            <span className="font-bold text-sm text-gray-800 leading-tight line-clamp-2">{item.name}</span>
+          </div>
+          <div className="flex items-center gap-2 mt-0.5">
+            <span className="text-[15px] font-black text-gray-900">&#8377;{item.price.toFixed(2)}</span>
+            {hasActiveVariants && (
+              <span className="text-[10px] text-orange-500 font-bold bg-orange-50 px-2 py-0.5 rounded-full border border-orange-100">Options</span>
+            )}
+          </div>
+        </div>
+        <div className="shrink-0">
+          {hasActiveVariants ? (
+            <button type="button" onClick={() => handleAddToCartClick(item)}
+              className="min-w-[72px] h-10 px-4 bg-orange-50 border border-orange-200 text-orange-600 active:bg-orange-600 active:text-white font-black text-sm rounded-2xl active:scale-95 transition-all cursor-pointer">
+              ADD
+            </button>
+          ) : cartQty > 0 ? (
+            <div className="flex items-center gap-0 bg-orange-500 rounded-2xl overflow-hidden shadow-md shadow-orange-500/20">
+              <button type="button" onClick={() => updateQuantity(item.id, -1)}
+                className="w-10 h-10 flex items-center justify-center text-white active:bg-orange-600 transition-colors cursor-pointer">
+                <Minus size={14} strokeWidth={3} />
+              </button>
+              <span className="font-black text-white text-sm w-7 text-center">{cartQty}</span>
+              <button type="button" onClick={() => addToCart(item)}
+                className="w-10 h-10 flex items-center justify-center text-white active:bg-orange-600 transition-colors cursor-pointer">
+                <Plus size={14} strokeWidth={3} />
+              </button>
+            </div>
+          ) : (
+            <button type="button" onClick={() => addToCart(item)}
+              className="min-w-[72px] h-10 px-4 bg-orange-50 border border-orange-200 text-orange-600 active:bg-orange-600 active:text-white font-black text-sm rounded-2xl active:scale-95 transition-all cursor-pointer">
+              ADD
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
 
   if (!isOnline) {
     return (
@@ -485,26 +381,6 @@ export default function PublicOrdering({ restaurantCode, tableId, isOnline }: Pr
           >
             Order More Items
           </button>
-        </div>
-      </div>
-    );
-  }
-
-  if (!tableId && !onlineDeliveryEnabled && !onlineTakeawayEnabled) {
-    return (
-      <div className="h-[100dvh] w-screen bg-[#0F172A] flex flex-col items-center justify-center p-6 text-center select-none relative overflow-hidden">
-        <div className="absolute top-[-10%] left-[-10%] w-72 h-72 rounded-full bg-orange-500/5 blur-3xl" />
-        <div className="absolute bottom-[-10%] right-[-10%] w-80 h-80 rounded-full bg-rose-500/5 blur-3xl" />
-        <div className="max-w-sm flex flex-col items-center gap-6 relative z-10 animate-fade-in">
-          <div className="w-20 h-20 bg-orange-500/10 text-orange-500 rounded-3xl flex items-center justify-center border border-orange-500/20 shadow-lg shadow-orange-500/10">
-            <Globe size={38} className="animate-pulse" />
-          </div>
-          <div>
-            <h1 className="text-xl font-black text-white leading-tight">Online Ordering is Closed</h1>
-            <p className="text-xs text-slate-400 font-bold mt-3 leading-relaxed">
-              We are currently not accepting delivery or takeaway orders online. Please call or visit us directly to place your order!
-            </p>
-          </div>
         </div>
       </div>
     );
@@ -559,17 +435,17 @@ export default function PublicOrdering({ restaurantCode, tableId, isOnline }: Pr
     );
   }
 
-  // Premium Restaurant Menu View
+  // Dine-in Restaurant Menu View
   return (
     <div className="h-[100dvh] flex flex-col bg-[#F9FAFB] font-sans text-gray-800 select-none overflow-hidden relative">
-      
-      {/* Dynamic Gradient Header */}
+
+      {/* Header */}
       <header className="bg-gradient-to-r from-slate-900 via-slate-850 to-indigo-950 px-4 pb-3 flex justify-between items-center shrink-0 shadow-md relative" style={{ paddingTop: 'max(env(safe-area-inset-top), 16px)' }}>
         <div className="absolute inset-0 bg-gradient-to-r from-orange-500/10 to-rose-500/10 pointer-events-none" />
         <div className="relative z-10 min-w-0 flex-1 pr-3">
           <h1 className="text-base font-black text-white leading-snug truncate">{restaurantName}</h1>
           <p className="text-[11px] text-orange-400 font-black uppercase mt-0.5 tracking-widest">
-            {tableId ? `Table ${tableId}` : 'Online Ordering'}
+            Table {tableId}
           </p>
         </div>
         <div className="relative z-10 shrink-0 flex items-center gap-1.5 text-[10px] font-black uppercase text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-3 py-1.5 rounded-full shadow-sm whitespace-nowrap">
@@ -579,11 +455,10 @@ export default function PublicOrdering({ restaurantCode, tableId, isOnline }: Pr
 
       {/* Main View Area */}
       <div className="flex-1 overflow-hidden relative flex flex-col">
-        
+
         {/* TAB 1: MENU VIEW */}
         {activeMobileTab === 'menu' && (
           <div className="flex-1 flex flex-col overflow-hidden animate-fade-in">
-            {/* Horizontal Category Chips */}
             <div className="bg-white border-b border-gray-100 px-3 py-3 shrink-0 flex gap-2 overflow-x-auto scrollbar-hide shadow-sm">
               <button
                 type="button"
@@ -612,7 +487,6 @@ export default function PublicOrdering({ restaurantCode, tableId, isOnline }: Pr
               ))}
             </div>
 
-            {/* Grid of Dishes */}
             <div className="flex-1 overflow-y-auto px-3 py-3 flex flex-col gap-3 scrollbar-hide pb-32">
               {loadingMenu ? (
                 <div className="h-full flex items-center justify-center">
@@ -623,55 +497,7 @@ export default function PublicOrdering({ restaurantCode, tableId, isOnline }: Pr
                   No dishes found in this category.
                 </div>
               ) : (
-                filteredMenuItems.map((item) => {
-                  const cartQty = cart.find(i => i.menuItem.id === item.id)?.quantity || 0;
-                  const hasActiveVariants = item.variants && item.variants.filter((v: any) => v.isActive !== false).length > 0;
-                  return (
-                    <div key={item.id} className="bg-white border border-gray-100 rounded-2xl px-4 py-3.5 flex justify-between items-center shadow-sm transition-all duration-150 gap-3">
-                      <div className="flex flex-col gap-1 min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          {item.dietary && (
-                            <span className={`w-4 h-4 border-[1.5px] flex items-center justify-center shrink-0 rounded ${item.dietary === 'veg' ? 'border-green-600' : 'border-red-600'}`}>
-                              <span className={`w-2 h-2 rounded-full ${item.dietary === 'veg' ? 'bg-green-600' : 'bg-red-600'}`} />
-                            </span>
-                          )}
-                          <span className="font-bold text-sm text-gray-800 leading-tight line-clamp-2">{item.name}</span>
-                        </div>
-                        <div className="flex items-center gap-2 mt-0.5">
-                          <span className="text-[15px] font-black text-gray-900">&#8377;{item.price.toFixed(2)}</span>
-                          {hasActiveVariants && (
-                            <span className="text-[10px] text-orange-500 font-bold bg-orange-50 px-2 py-0.5 rounded-full border border-orange-100">Options</span>
-                          )}
-                        </div>
-                      </div>
-                      <div className="shrink-0">
-                        {hasActiveVariants ? (
-                          <button type="button" onClick={() => handleAddToCartClick(item)}
-                            className="min-w-[72px] h-10 px-4 bg-orange-50 border border-orange-200 text-orange-600 active:bg-orange-600 active:text-white font-black text-sm rounded-2xl active:scale-95 transition-all cursor-pointer">
-                            ADD
-                          </button>
-                        ) : cartQty > 0 ? (
-                          <div className="flex items-center gap-0 bg-orange-500 rounded-2xl overflow-hidden shadow-md shadow-orange-500/20">
-                            <button type="button" onClick={() => updateQuantity(item.id, -1)}
-                              className="w-10 h-10 flex items-center justify-center text-white active:bg-orange-600 transition-colors cursor-pointer">
-                              <Minus size={14} strokeWidth={3} />
-                            </button>
-                            <span className="font-black text-white text-sm w-7 text-center">{cartQty}</span>
-                            <button type="button" onClick={() => addToCart(item)}
-                              className="w-10 h-10 flex items-center justify-center text-white active:bg-orange-600 transition-colors cursor-pointer">
-                              <Plus size={14} strokeWidth={3} />
-                            </button>
-                          </div>
-                        ) : (
-                          <button type="button" onClick={() => addToCart(item)}
-                            className="min-w-[72px] h-10 px-4 bg-orange-50 border border-orange-200 text-orange-600 active:bg-orange-600 active:text-white font-black text-sm rounded-2xl active:scale-95 transition-all cursor-pointer">
-                            ADD
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })
+                filteredMenuItems.map(renderMenuCard)
               )}
             </div>
           </div>
@@ -697,55 +523,7 @@ export default function PublicOrdering({ restaurantCode, tableId, isOnline }: Pr
                   {searchQuery ? `No results for "${searchQuery}"` : 'Start typing to search dishes...'}
                 </div>
               ) : (
-                filteredMenuItems.map((item) => {
-                  const cartQty = cart.find(i => i.menuItem.id === item.id)?.quantity || 0;
-                  const hasActiveVariants = item.variants && item.variants.filter((v: any) => v.isActive !== false).length > 0;
-                  return (
-                    <div key={item.id} className="bg-white border border-gray-100 rounded-2xl px-4 py-3.5 flex justify-between items-center shadow-sm transition-all duration-150 gap-3">
-                      <div className="flex flex-col gap-1 min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          {item.dietary && (
-                            <span className={`w-4 h-4 border-[1.5px] flex items-center justify-center shrink-0 rounded ${item.dietary === 'veg' ? 'border-green-600' : 'border-red-600'}`}>
-                              <span className={`w-2 h-2 rounded-full ${item.dietary === 'veg' ? 'bg-green-600' : 'bg-red-600'}`} />
-                            </span>
-                          )}
-                          <span className="font-bold text-sm text-gray-800 leading-tight line-clamp-2">{item.name}</span>
-                        </div>
-                        <div className="flex items-center gap-2 mt-0.5">
-                          <span className="text-[15px] font-black text-gray-900">&#8377;{item.price.toFixed(2)}</span>
-                          {hasActiveVariants && (
-                            <span className="text-[10px] text-orange-500 font-bold bg-orange-50 px-2 py-0.5 rounded-full border border-orange-100">Options</span>
-                          )}
-                        </div>
-                      </div>
-                      <div className="shrink-0">
-                        {hasActiveVariants ? (
-                          <button type="button" onClick={() => handleAddToCartClick(item)}
-                            className="min-w-[72px] h-10 px-4 bg-orange-50 border border-orange-200 text-orange-600 active:bg-orange-600 active:text-white font-black text-sm rounded-2xl active:scale-95 transition-all cursor-pointer">
-                            ADD
-                          </button>
-                        ) : cartQty > 0 ? (
-                          <div className="flex items-center gap-0 bg-orange-500 rounded-2xl overflow-hidden shadow-md shadow-orange-500/20">
-                            <button type="button" onClick={() => updateQuantity(item.id, -1)}
-                              className="w-10 h-10 flex items-center justify-center text-white active:bg-orange-600 transition-colors cursor-pointer">
-                              <Minus size={14} strokeWidth={3} />
-                            </button>
-                            <span className="font-black text-white text-sm w-7 text-center">{cartQty}</span>
-                            <button type="button" onClick={() => addToCart(item)}
-                              className="w-10 h-10 flex items-center justify-center text-white active:bg-orange-600 transition-colors cursor-pointer">
-                              <Plus size={14} strokeWidth={3} />
-                            </button>
-                          </div>
-                        ) : (
-                          <button type="button" onClick={() => addToCart(item)}
-                            className="min-w-[72px] h-10 px-4 bg-orange-50 border border-orange-200 text-orange-600 active:bg-orange-600 active:text-white font-black text-sm rounded-2xl active:scale-95 transition-all cursor-pointer">
-                            ADD
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })
+                filteredMenuItems.map(renderMenuCard)
               )}
             </div>
           </div>
@@ -773,7 +551,6 @@ export default function PublicOrdering({ restaurantCode, tableId, isOnline }: Pr
               </div>
             ) : (
               <div className="flex-1 flex flex-col overflow-hidden">
-                {/* Cart Items */}
                 <div className="flex-1 overflow-y-auto px-4 pt-4 pb-2 flex flex-col gap-3 scrollbar-hide">
                   {cart.map((item) => (
                     <div key={item.menuItem.id} className="flex justify-between items-center bg-white border border-gray-100 p-4 rounded-2xl shadow-sm gap-3">
@@ -799,29 +576,10 @@ export default function PublicOrdering({ restaurantCode, tableId, isOnline }: Pr
                   ))}
                 </div>
 
-                {/* Checkout Form */}
                 <form onSubmit={handlePlaceOrder}
                   className="px-4 pt-4 border-t border-gray-100 bg-white flex flex-col gap-3.5 shrink-0 overflow-y-auto scrollbar-hide shadow-[0_-8px_32px_rgba(0,0,0,0.06)]"
                   style={{ paddingBottom: 'max(env(safe-area-inset-bottom), 96px)' }}
                 >
-                  {/* Order Type Toggle */}
-                  {!tableId && onlineDeliveryEnabled && onlineTakeawayEnabled && (
-                    <div className="flex gap-1.5 p-1.5 bg-gray-100 rounded-2xl">
-                      <button type="button" onClick={() => setOrderType('delivery')}
-                        className={`flex-1 py-2.5 rounded-xl text-sm font-black uppercase tracking-wide transition-all cursor-pointer ${
-                          orderType === 'delivery' ? 'bg-white text-gray-800 shadow-sm' : 'text-gray-500 active:text-gray-700'
-                        }`}>
-                        &#x1F69A; Delivery
-                      </button>
-                      <button type="button" onClick={() => setOrderType('takeaway')}
-                        className={`flex-1 py-2.5 rounded-xl text-sm font-black uppercase tracking-wide transition-all cursor-pointer ${
-                          orderType === 'takeaway' ? 'bg-white text-gray-800 shadow-sm' : 'text-gray-500 active:text-gray-700'
-                        }`}>
-                        &#x1F6CD; Takeaway
-                      </button>
-                    </div>
-                  )}
-
                   <input type="text" required placeholder="Your Name" value={customerName}
                     onChange={(e) => setCustomerName(e.target.value)}
                     className="w-full px-4 py-3.5 bg-gray-50 border border-gray-200 rounded-2xl text-sm font-medium text-gray-800 focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/10 placeholder:text-gray-400 transition-all" />
@@ -830,317 +588,23 @@ export default function PublicOrdering({ restaurantCode, tableId, isOnline }: Pr
                     value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value.replace(/\D/g, ''))}
                     className="w-full px-4 py-3.5 bg-gray-50 border border-gray-200 rounded-2xl text-sm font-medium text-gray-800 focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/10 placeholder:text-gray-400 transition-all" />
 
-                  {!tableId && orderType === 'delivery' && (
-                    <textarea required rows={2} placeholder="Full Delivery Address (with landmark)"
-                      value={deliveryAddress} onChange={(e) => setDeliveryAddress(e.target.value)}
-                      className="w-full px-4 py-3.5 bg-gray-50 border border-gray-200 rounded-2xl text-sm font-medium text-gray-800 focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/10 resize-none placeholder:text-gray-400 transition-all" />
-                  )}
-
-                  {!tableId && orderType === 'takeaway' && (
-                    <input type="text" required placeholder="Pickup Time (e.g. 20 mins, 8:30 PM)"
-                      value={pickupTime} onChange={(e) => setPickupTime(e.target.value)}
-                      className="w-full px-4 py-3.5 bg-gray-50 border border-gray-200 rounded-2xl text-sm font-medium text-gray-800 focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/10 placeholder:text-gray-400 transition-all" />
-                  )}
-
-                  {/* UPI Payment Section */}
-                  {!tableId && (
-                    <div className="bg-orange-50 border border-orange-100 rounded-2xl p-4 flex flex-col gap-3">
-                      <div className="flex justify-between items-center">
-                        <span className="text-sm font-black text-orange-800 uppercase tracking-wide">Pay via UPI</span>
-                        <span className="text-[10px] text-emerald-700 bg-emerald-100 px-2.5 py-1 rounded-full font-black uppercase">No Extra Charges</span>
-                      </div>
-                      <button type="submit" disabled={placingOrder}
-                        className="w-full py-4 bg-gradient-to-r from-blue-500 to-blue-600 active:from-blue-600 active:to-blue-700 text-white text-center rounded-2xl text-sm font-black uppercase tracking-wide shadow-md transition-all active:scale-95 flex items-center justify-center gap-2 cursor-pointer">
-                        {placingOrder ? (
-                          <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                        ) : '⚡ Pay via UPI (GPay / PhonePe / Paytm)'}
-                      </button>
-                      {/^[a-zA-Z0-9._-]{2,256}@[a-zA-Z0-9]{2,64}$/.test((restaurantUpiId || '').trim()) ? (
-                        <>
-                          <div className="hidden sm:flex justify-center">
-                            <div className="p-3 bg-white rounded-xl border border-gray-200 shadow-inner">
-                              <QRCodeSVG
-                                value={`upi://pay?pa=${encodeURIComponent(restaurantUpiId.trim())}&pn=${encodeURIComponent(restaurantName)}&am=${cartSubtotal.toFixed(2)}&cu=INR`}
-                                size={120} level="H" />
-                            </div>
-                          </div>
-                          <p className="text-[11px] text-slate-400 font-medium text-center leading-relaxed">
-                            Tap the button above to open your UPI payment app.
-                          </p>
-                        </>
-                      ) : (
-                        <p className="text-[11px] text-amber-700 font-bold text-center leading-relaxed">
-                          Restaurant UPI ID is not configured yet. Pay on delivery or confirm with restaurant.
-                        </p>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Total Row */}
                   <div className="flex justify-between items-center py-2 border-t border-gray-100">
                     <span className="text-sm text-gray-500 font-black uppercase tracking-wide">Total</span>
                     <span className="text-xl font-black text-gray-900">&#8377;{cartSubtotal.toFixed(2)}</span>
                   </div>
 
-                  {/* Table Order Submit */}
-                  {tableId && (
-                    <button type="submit" disabled={placingOrder}
-                      className="w-full py-4 bg-gradient-to-r from-orange-500 to-rose-600 active:from-orange-600 active:to-rose-700 text-white font-black rounded-2xl text-base shadow-lg shadow-orange-500/20 transition-all cursor-pointer flex justify-center items-center gap-2 active:scale-95 border border-white/5">
-                      {placingOrder ? (
-                        <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                      ) : '🍽️ Place Order & Send to Kitchen'}
-                    </button>
-                  )}
+                  <button type="submit" disabled={placingOrder}
+                    className="w-full py-4 bg-gradient-to-r from-orange-500 to-rose-600 active:from-orange-600 active:to-rose-700 text-white font-black rounded-2xl text-base shadow-lg shadow-orange-500/20 transition-all cursor-pointer flex justify-center items-center gap-2 active:scale-95 border border-white/5">
+                    {placingOrder ? (
+                      <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    ) : '🍽️ Place Order & Send to Kitchen'}
+                  </button>
                 </form>
               </div>
             )}
           </div>
         )}
-
-        {/* TAB 4: TRACK ORDER VIEW */}
-        {activeMobileTab === 'track' && (
-          <div className="flex-1 flex flex-col overflow-hidden p-5 animate-fade-in bg-slate-50/20">
-            {!trackedOrder ? (
-              <div className="flex-1 flex flex-col items-center justify-center p-6 text-center select-none bg-white rounded-2xl border border-gray-150 animate-fade-in">
-                <div className="w-16 h-16 bg-slate-100 text-gray-400 rounded-2xl flex items-center justify-center border border-gray-150 shadow-inner mb-4">
-                  <Globe size={28} />
-                </div>
-                <h3 className="font-black text-gray-805 text-sm">No active orders</h3>
-                <p className="text-[11px] text-gray-400 font-bold mt-1.5 max-w-[220px] leading-relaxed">
-                  Once you place a delivery or takeaway order, you can track its live preparation progress here.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setActiveMobileTab('menu')}
-                  className="mt-5 px-5 py-2.5 bg-orange-600 hover:bg-orange-700 text-white font-black text-[10px] uppercase tracking-wider rounded-xl shadow-md shadow-orange-500/10 active:scale-95 cursor-pointer"
-                >
-                  Go to Menu
-                </button>
-              </div>
-            ) : trackedOrder.status === 'delivered' ? (
-              /* ── COMPLETED ORDER VIEW ─────────────────────────────────── */
-              <div className="flex-1 overflow-y-auto flex flex-col gap-5 scrollbar-hide pb-20">
-                {/* Celebration Banner */}
-                <div className="bg-gradient-to-br from-emerald-50 to-green-100 border border-emerald-200/60 rounded-2xl p-5 flex flex-col items-center text-center gap-2 shadow-sm">
-                  <div className="w-14 h-14 bg-emerald-500 rounded-full flex items-center justify-center shadow-md shadow-emerald-500/30 mb-1">
-                    <CheckCircle size={28} className="text-white" />
-                  </div>
-                  <h3 className="font-black text-emerald-800 text-sm">Order Completed! 🎉</h3>
-                  <p className="text-[10.5px] text-emerald-700 font-bold max-w-[220px] leading-relaxed">
-                    {trackedOrder.order_type === 'delivery'
-                      ? 'Your order has been delivered successfully. Enjoy your meal!'
-                      : 'Your order is ready! Please collect it from the counter. Enjoy your meal!'}
-                  </p>
-                  {(trackedOrder.customer_phone || trackedOrder.customer_name || (trackedOrder.order_type === 'delivery' && trackedOrder.delivery_address)) && (
-                    <div className="mt-1 flex flex-col gap-1 text-[9px] text-emerald-600 font-black uppercase tracking-wider">
-                      {(trackedOrder.customer_phone || trackedOrder.customer_name) && (
-                        <span>
-                          {trackedOrder.customer_phone ? `📞 ${trackedOrder.customer_phone}` : ''}
-                          {trackedOrder.customer_phone && trackedOrder.customer_name ? ' \u00A0|\u00A0 ' : ''}
-                          {trackedOrder.customer_name ? `👤 ${trackedOrder.customer_name}` : ''}
-                        </span>
-                      )}
-                      {trackedOrder.order_type === 'delivery' && trackedOrder.delivery_address && (
-                        <span>📍 {trackedOrder.delivery_address}</span>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                {/* Order Summary */}
-                {Array.isArray(trackedOrder.items) && trackedOrder.items.length > 0 && (
-                <div className="flex flex-col gap-3">
-                  <h4 className="text-[10px] font-black uppercase text-gray-455 tracking-wider">Order Summary</h4>
-                  <div className="border border-gray-150 rounded-2xl p-4 flex flex-col gap-2.5 bg-white shadow-sm">
-                    {trackedOrder.items.map((item: any, idx: number) => (
-                      <div key={idx} className="flex justify-between items-center text-xs font-extrabold text-gray-700">
-                        <span>{item.menuItem?.name || item.name} <span className="text-orange-550 font-black">x{item.quantity}</span></span>
-                        <span>₹{((item.menuItem?.price || item.price || 0) * item.quantity).toFixed(2)}</span>
-                      </div>
-                    ))}
-                    <div className="border-t border-gray-200/60 pt-2.5 flex justify-between items-center text-xs font-black text-gray-800">
-                      <span>Total Paid</span>
-                      <span className="text-emerald-600">₹{trackedOrder.items.reduce((sum: number, item: any) => sum + ((item.menuItem?.price || item.price || 0) * item.quantity), 0).toFixed(2)}</span>
-                    </div>
-                  </div>
-                </div>
-                )}
-
-                {/* Payment info */}
-                <div className="bg-blue-50/60 border border-blue-100/60 rounded-2xl p-3.5 flex justify-between items-center text-[10px] font-black">
-                  <span className="text-blue-700 uppercase tracking-wider">Payment Method</span>
-                  <span className="text-blue-800 bg-blue-100 px-2.5 py-1 rounded-lg">UPI ✓</span>
-                </div>
-
-                {/* Place New Order button */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveOrderId(null);
-                    setTrackedOrder(null);
-                    localStorage.removeItem('lastOnlineOrderId');
-                    setActiveMobileTab('menu');
-                  }}
-                  className="w-full py-4 bg-gradient-to-r from-orange-500 to-rose-600 hover:from-orange-600 hover:to-rose-700 text-white font-black rounded-2xl text-xs shadow-md shadow-orange-400/20 transition-all active:scale-95 cursor-pointer"
-                >
-                  🍽️ Place New Order
-                </button>
-              </div>
-            ) : trackedOrder.status === 'rejected' ? (
-              /* ── REJECTED ORDER VIEW ──────────────────────────────────── */
-              <div className="flex-1 overflow-y-auto flex flex-col gap-5 scrollbar-hide pb-20">
-                {/* Rejection Banner */}
-                <div className="bg-red-50 border border-red-200/50 rounded-2xl p-5 flex flex-col items-center text-center gap-2 shadow-sm">
-                  <div className="w-14 h-14 bg-red-500 rounded-full flex items-center justify-center shadow-md shadow-red-400/30 mb-1">
-                    <XCircle size={28} className="text-white" />
-                  </div>
-                  <h3 className="font-black text-red-800 text-sm">Order Rejected</h3>
-                  <p className="text-[10.5px] text-red-700 font-bold max-w-[240px] leading-relaxed">
-                    This order was rejected by the restaurant. Please contact the restaurant directly or try placing a new order.
-                  </p>
-                </div>
-
-                {/* Order Summary */}
-                {Array.isArray(trackedOrder.items) && trackedOrder.items.length > 0 && (
-                <div className="flex flex-col gap-3">
-                  <h4 className="text-[10px] font-black uppercase text-gray-455 tracking-wider">Rejected Order Items</h4>
-                  <div className="border border-gray-150 rounded-2xl p-4 flex flex-col gap-2.5 bg-white shadow-sm">
-                    {trackedOrder.items.map((item: any, idx: number) => (
-                      <div key={idx} className="flex justify-between items-center text-xs font-extrabold text-gray-500">
-                        <span className="line-through">{item.menuItem?.name || item.name} x{item.quantity}</span>
-                        <span className="line-through">₹{((item.menuItem?.price || item.price || 0) * item.quantity).toFixed(2)}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-                )}
-
-                {/* Try Again button */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveOrderId(null);
-                    setTrackedOrder(null);
-                    localStorage.removeItem('lastOnlineOrderId');
-                    setActiveMobileTab('menu');
-                  }}
-                  className="w-full py-4 bg-gradient-to-r from-orange-500 to-rose-600 hover:from-orange-600 hover:to-rose-700 text-white font-black rounded-2xl text-xs shadow-md shadow-orange-400/20 transition-all active:scale-95 cursor-pointer"
-                >
-                  🔄 Try Again — Place New Order
-                </button>
-              </div>
-            ) : (
-              /* ── LIVE TRACKING VIEW ───────────────────────────────────── */
-              <div className="flex-1 overflow-y-auto flex flex-col gap-6 scrollbar-hide text-gray-850 pb-20">
-                {/* Visual Tracker Status Progress Steps */}
-                <div className="flex flex-col gap-4 bg-white border border-gray-100 p-4.5 rounded-2xl shadow-sm">
-                  <div className="flex items-center gap-3">
-                    <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-black shadow-sm ${
-                      ['pending', 'accepted', 'preparing', 'dispatched', 'delivered'].includes(trackedOrder.status)
-                        ? 'bg-orange-500 text-white font-black' : 'bg-gray-200 text-gray-400 font-bold'
-                    }`}>
-                      1
-                    </div>
-                    <div>
-                      <h4 className="text-xs font-black text-gray-800">Order Placed</h4>
-                      <p className="text-[9px] text-gray-400 font-bold">Waiting for cashier payment approval</p>
-                    </div>
-                  </div>
-
-                  <div className="w-0.5 h-4 bg-gray-200 ml-4" />
-
-                  <div className="flex items-center gap-3">
-                    <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-black shadow-sm ${
-                      ['accepted', 'preparing', 'dispatched', 'delivered'].includes(trackedOrder.status)
-                        ? 'bg-orange-500 text-white font-black' : 'bg-gray-200 text-gray-400 font-bold'
-                    }`}>
-                      2
-                    </div>
-                    <div>
-                      <h4 className="text-xs font-black text-gray-800">Cooking & Preparing</h4>
-                      <p className="text-[9px] text-gray-400 font-bold">The chef is preparing your meal</p>
-                    </div>
-                  </div>
-
-                  <div className="w-0.5 h-4 bg-gray-200 ml-4" />
-
-                  <div className="flex items-center gap-3">
-                    <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-black shadow-sm ${
-                      ['dispatched', 'delivered'].includes(trackedOrder.status)
-                        ? 'bg-orange-500 text-white font-black' : 'bg-gray-200 text-gray-400 font-bold'
-                    }`}>
-                      3
-                    </div>
-                    <div>
-                      <h4 className="text-xs font-black text-gray-800">
-                        {trackedOrder.order_type === 'delivery' ? 'Out for Delivery' : 'Ready for Takeaway'}
-                      </h4>
-                      <p className="text-[9px] text-gray-400 font-bold">
-                        {trackedOrder.order_type === 'delivery'
-                          ? 'Rider has picked up your order'
-                          : 'Please visit the counter to pick up your order'}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="w-0.5 h-4 bg-gray-200 ml-4" />
-
-                  <div className="flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-black shadow-sm bg-gray-200 text-gray-400">
-                      ✓
-                    </div>
-                    <div>
-                      <h4 className="text-xs font-black text-gray-800">Completed</h4>
-                      <p className="text-[9px] text-gray-400 font-bold">Order successfully delivered/picked up!</p>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Order Items List details */}
-                {Array.isArray(trackedOrder.items) && trackedOrder.items.length > 0 && (
-                <div className="flex flex-col gap-3">
-                  <h4 className="text-[10px] font-black uppercase text-gray-455 tracking-wider">Order Summary</h4>
-                  <div className="border border-gray-150 rounded-2xl p-4 flex flex-col gap-2.5 bg-white shadow-sm">
-                    {trackedOrder.items.map((item: any, idx: number) => (
-                      <div key={idx} className="flex justify-between items-center text-xs font-extrabold text-gray-700">
-                        <span>{item.menuItem?.name || item.name} <span className="text-orange-550 font-black">x{item.quantity}</span></span>
-                        <span>₹{((item.menuItem?.price || item.price || 0) * item.quantity).toFixed(2)}</span>
-                      </div>
-                    ))}
-                    <div className="border-t border-gray-200/60 pt-2.5 flex justify-between items-center text-xs font-black text-gray-800">
-                      <span>Total Amount</span>
-                      <span>₹{trackedOrder.items.reduce((sum: number, item: any) => sum + ((item.menuItem?.price || item.price || 0) * item.quantity), 0).toFixed(2)}</span>
-                    </div>
-                  </div>
-                </div>
-                )}
-              </div>
-            )}
-          </div>
-        )}
       </div>
-
-      {/* Floating Active Order Tracker bar */}
-      {activeOrderId && trackedOrder && activeMobileTab !== 'track' && (
-        <div className="absolute bottom-20 left-4 right-4 bg-gradient-to-r from-slate-900 via-slate-850 to-indigo-950 text-white rounded-2xl p-4 flex justify-between items-center shadow-xl border border-white/5 animate-[pulse_3s_infinite] z-35">
-          <div className="flex items-center gap-3 text-xs font-black">
-            <div className="p-2 bg-orange-500/10 rounded-xl text-orange-400">
-              <Globe size={18} className="animate-[spin_4s_linear_infinite]" />
-            </div>
-            <div>
-              <p className="text-[11px] leading-tight font-black">Order Status: <span className="text-orange-400 capitalize">{trackedOrder.status}</span></p>
-              <p className="text-[8.5px] text-slate-400 font-bold uppercase tracking-wider mt-0.5">Real-time status updates</p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setActiveMobileTab('track')}
-            className="flex items-center gap-1 text-[9px] font-black uppercase bg-orange-600 hover:bg-orange-700 px-3.5 py-2.5 rounded-xl transition-all border border-white/5 shadow-md active:scale-95"
-          >
-            Track Live
-          </button>
-        </div>
-      )}
 
       {/* Floating View Cart Trigger */}
       {totalCartItems > 0 && activeMobileTab !== 'cart' && (
@@ -1195,22 +659,9 @@ export default function PublicOrdering({ restaurantCode, tableId, isOnline }: Pr
           </div>
           <span className="text-[10px] font-black uppercase tracking-wide">Cart</span>
         </button>
-
-        <button type="button" onClick={() => setActiveMobileTab('track')}
-          className={`flex flex-col items-center gap-1.5 py-2 px-4 rounded-2xl transition-all cursor-pointer min-w-[64px] relative ${
-            activeMobileTab === 'track' ? 'text-orange-600 bg-orange-50' : 'text-gray-400 active:text-gray-600'
-          }`}>
-          <div className="relative">
-            <Globe size={22} className={activeOrderId && trackedOrder ? 'animate-[spin_8s_linear_infinite] text-orange-500' : ''} />
-            {activeOrderId && trackedOrder && ['pending', 'accepted', 'preparing', 'dispatched'].includes(trackedOrder.status) && (
-              <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-orange-500 animate-ping" />
-            )}
-          </div>
-          <span className="text-[10px] font-black uppercase tracking-wide">Track</span>
-        </button>
       </div>
 
-      {/* Variant Selection Modal — bottom sheet on mobile */}
+      {/* Variant Selection Modal */}
       {variantModalItem && (
         <div
           className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center"

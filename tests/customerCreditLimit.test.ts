@@ -75,10 +75,6 @@ vi.mock('../src/db/client', () => ({
   notifyGlobalChange: vi.fn(),
 }));
 
-vi.mock('../src/db/sync', () => ({
-  enqueueSync: vi.fn(),
-}));
-
 import {
   DEFAULT_CUSTOMER_CREDIT_LIMIT,
   resolveCustomerCreditLimit,

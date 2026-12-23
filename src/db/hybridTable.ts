@@ -947,6 +947,163 @@ export class HybridTable<T extends BaseDBRecord> {
   }
 }
 
+// ── Compact JSONB Serializers (Free-Tier Storage Optimization) ───────────────
+
+const TRANSIENT_BILL_DATA_KEYS = new Set(['shouldPrint', 'isEditing', 'tempId', 'localOnly', 'items']);
+
+export const compactBillItem = (item: any): any[] => {
+  if (Array.isArray(item)) {
+    const name = String(item[0] ?? 'Item').slice(0, 120);
+    const price = Number(item[1] ?? 0);
+    const qty = Number(item[2] ?? 0);
+    const cat = item[3] ? String(item[3]).slice(0, 80) : '';
+    const stockId = item[5] ? String(item[5]).slice(0, 100) : '';
+    if (stockId) {
+      const parsedU = Number(item[6] ?? 1);
+      return [
+        name,
+        Number.isFinite(price) ? price : 0,
+        Number.isFinite(qty) ? qty : 0,
+        cat,
+        item[4] ? String(item[4]).slice(0, 100) : '',
+        stockId,
+        Number.isFinite(parsedU) && parsedU > 0 ? parsedU : 1,
+      ];
+    }
+    return cat
+      ? [name, Number.isFinite(price) ? price : 0, Number.isFinite(qty) ? qty : 0, cat]
+      : [name, Number.isFinite(price) ? price : 0, Number.isFinite(qty) ? qty : 0];
+  }
+
+  const menu = item?.menuItem ?? item ?? {};
+  const id = menu.id ?? item?.id;
+  const name = String(item?.n ?? menu.name ?? item?.name ?? 'Item').slice(0, 120);
+  const price = Number(item?.p ?? menu.price ?? item?.price ?? 0);
+  const qty = Number(item?.q ?? item?.quantity ?? 0);
+  const category = item?.c ?? menu.category ?? item?.category;
+  const stockItemId = item?.s ?? menu.stockItemId;
+  const stockQtyPerUnit = item?.u ?? menu.stockQtyPerUnit;
+
+  const safePrice = Number.isFinite(price) ? price : 0;
+  const safeQty = Number.isFinite(qty) ? qty : 0;
+  const safeCat = category !== undefined && category !== null ? String(category).slice(0, 80) : '';
+
+  if (stockItemId) {
+    const parsedU = Number(stockQtyPerUnit ?? 1);
+    return [
+      name,
+      safePrice,
+      safeQty,
+      safeCat,
+      id !== undefined && id !== null ? String(id).slice(0, 100) : '',
+      String(stockItemId).slice(0, 100),
+      Number.isFinite(parsedU) && parsedU > 0 ? parsedU : 1,
+    ];
+  }
+  return safeCat ? [name, safePrice, safeQty, safeCat] : [name, safePrice, safeQty];
+};
+
+export const expandBillItem = (raw: any): any => {
+  if (!raw || typeof raw !== 'object') return raw;
+  // Ultra-compact tuple array: [name, price, qty, category?, id?, stockItemId?, stockQtyPerUnit?]
+  if (Array.isArray(raw)) {
+    const menuItem: Record<string, any> = {
+      id: raw[4] ? String(raw[4]) : '',
+      name: raw[0] ?? 'Item',
+      price: Number(raw[1] ?? 0),
+      category: raw[3] ?? '',
+    };
+    if (raw[5]) {
+      menuItem.stockItemId = String(raw[5]);
+      menuItem.stockQtyPerUnit = raw[6] !== undefined && raw[6] !== null ? Number(raw[6]) : 1;
+    }
+    return {
+      menuItem,
+      quantity: Number(raw[2] ?? 0),
+    };
+  }
+  // Already in legacy OrderItem shape
+  if (raw.menuItem && typeof raw.menuItem === 'object') {
+    return {
+      ...raw,
+      menuItem: {
+        id: raw.menuItem.id,
+        name: raw.menuItem.name,
+        price: Number(raw.menuItem.price ?? 0),
+        category: raw.menuItem.category ?? '',
+        ...(raw.menuItem.stockItemId ? { stockItemId: raw.menuItem.stockItemId } : {}),
+        ...(raw.menuItem.stockQtyPerUnit !== undefined ? { stockQtyPerUnit: Number(raw.menuItem.stockQtyPerUnit) } : {}),
+      },
+      quantity: Number(raw.quantity ?? 0),
+    };
+  }
+  // Compact object shape: { id?, n, p, q, c?, s?, u? }
+  const menuItem: Record<string, any> = {
+    id: raw.id ?? '',
+    name: raw.n ?? raw.name ?? 'Item',
+    price: Number(raw.p ?? raw.price ?? 0),
+    category: raw.c ?? raw.category ?? '',
+  };
+  if (raw.s) menuItem.stockItemId = raw.s;
+  if (raw.u !== undefined && raw.u !== null) menuItem.stockQtyPerUnit = Number(raw.u);
+  return {
+    menuItem,
+    quantity: Number(raw.q ?? raw.quantity ?? 0),
+  };
+};
+
+export const compactBillData = (
+  rawData?: Record<string, any>,
+  bill?: Partial<DBBill>
+): Record<string, any> => {
+  const merged: Record<string, any> = {
+    ...(rawData ?? {}),
+    ...(bill?.discountType !== undefined ? { discountType: bill.discountType } : {}),
+    ...(bill?.discountRate !== undefined ? { discountRate: bill.discountRate } : {}),
+    ...(bill?.discountReason !== undefined ? { discountReason: bill.discountReason } : {}),
+  };
+  const clean: Record<string, any> = {};
+  for (const [key, val] of Object.entries(merged)) {
+    if (TRANSIENT_BILL_DATA_KEYS.has(key)) continue;
+    if (val === undefined || val === null || val === '') continue;
+    if (Array.isArray(val) && val.length === 0) continue;
+    if (typeof val === 'object' && !Array.isArray(val) && Object.keys(val).length === 0) continue;
+    clean[key] = val;
+  }
+  return clean;
+};
+
+export const compactKdsItem = (item: any): Record<string, any> => {
+  const menu = item?.menuItem ?? item ?? {};
+  const qty = Number(item?.q ?? item?.quantity ?? 0);
+  const compact: Record<string, any> = {
+    n: String(item?.n ?? menu.name ?? item?.name ?? 'Item').slice(0, 120),
+    q: Number.isFinite(qty) ? qty : 0,
+  };
+  const id = menu.id ?? item?.id;
+  if (id !== undefined && id !== null && String(id) !== '') compact.id = String(id).slice(0, 100);
+  const price = menu.price ?? item?.p ?? item?.price;
+  if (price !== undefined && price !== null && Number.isFinite(Number(price))) compact.p = Number(price);
+  const pt = item?.pt ?? menu.printerTarget ?? item?.printerTarget;
+  if (pt === 'bar' || pt === 'kitchen') compact.pt = pt;
+  return compact;
+};
+
+export const expandKdsItem = (raw: any): any => {
+  if (!raw || typeof raw !== 'object') return raw;
+  if (raw.menuItem && typeof raw.menuItem === 'object') return raw;
+  return {
+    menuItem: {
+      id: raw.id ?? '',
+      name: raw.n ?? raw.name ?? 'Item',
+      price: Number(raw.p ?? raw.price ?? 0),
+      category: raw.c ?? '',
+      printerTarget: raw.pt === 'bar' ? 'bar' : 'kitchen',
+    },
+    quantity: Number(raw.q ?? raw.quantity ?? 0),
+  };
+};
+
 // ── Table Definitions ─────────────────────────────────────────────────────────
 
 const billsTable = new HybridTable<DBBill>(
@@ -955,7 +1112,7 @@ const billsTable = new HybridTable<DBBill>(
     app_user_id: uid,
     id: b.id,
     table_id: String(b.tableId),
-    items: b.items ?? [],
+    items: (b.items ?? []).map(compactBillItem),
     subtotal: b.subtotal,
     tax: b.tax,
     total: b.total,
@@ -965,18 +1122,13 @@ const billsTable = new HybridTable<DBBill>(
     payment_method: b.paymentMethod,
     timestamp: b.timestamp,
     bill_number: b.billNumber ?? null,
-    data: {
-      ...(b.data ?? {}),
-      ...(b.discountType !== undefined ? { discountType: b.discountType } : {}),
-      ...(b.discountRate !== undefined ? { discountRate: b.discountRate } : {}),
-      ...(b.discountReason !== undefined ? { discountReason: b.discountReason } : {}),
-    },
+    data: compactBillData(b.data, b),
     updated_at: new Date().toISOString()
   }),
   (r) => ({
     id: r.id,
     tableId: /^\d+$/.test(r.table_id) ? Number(r.table_id) : r.table_id,
-    items: r.items ?? [],
+    items: Array.isArray(r.items) ? r.items.map(expandBillItem) : [],
     subtotal: Number(r.subtotal),
     tax: Number(r.tax),
     total: Number(r.total),
@@ -1077,8 +1229,6 @@ const restaurantSettingsTable = new HybridTable<DBRestaurantSettings>(
     baud_rate: s.baudRate, 
     printer_width: s.printerWidth, 
     printer_mode: s.printerMode, 
-    online_delivery_enabled: s.onlineDeliveryEnabled ?? true,
-    online_takeaway_enabled: s.onlineTakeawayEnabled ?? true,
     updated_at: new Date().toISOString() 
   }),
   (r) => ({ 
@@ -1096,8 +1246,6 @@ const restaurantSettingsTable = new HybridTable<DBRestaurantSettings>(
     baudRate: r.baud_rate ? Number(r.baud_rate) : undefined, 
     printerWidth: r.printer_width ? Number(r.printer_width) : undefined, 
     printerMode: r.printer_mode ?? undefined, 
-    onlineDeliveryEnabled: r.online_delivery_enabled ?? true,
-    onlineTakeawayEnabled: r.online_takeaway_enabled ?? true,
     categoryLayout: r.category_layout ?? (typeof localStorage !== 'undefined' ? (localStorage.getItem('categoryLayout') as 'top' | 'sidebar' | null) : null) ?? undefined,
     billLanguage: r.bill_language ?? (typeof localStorage !== 'undefined' ? (localStorage.getItem('billLanguage') as 'en' | 'hi' | null) : null) ?? undefined,
   })
@@ -1166,8 +1314,26 @@ const stockTransactionsTable = new HybridTable<DBStockTransaction>(
 
 const kdsOrdersTable = new HybridTable<DBKdsOrder>(
   'kds_orders',
-  (k, uid) => ({ app_user_id: uid, id: k.id, table_or_type: k.tableOrType, items: k.items, status: k.status, timestamp: k.timestamp, kot_number: k.kotNumber, completed_at: k.completedAt ?? null, updated_at: new Date().toISOString() }),
-  (r) => ({ id: r.id, tableOrType: r.table_or_type, items: r.items, status: r.status, timestamp: Number(r.timestamp), kotNumber: r.kot_number, completedAt: r.completed_at ? Number(r.completed_at) : undefined })
+  (k, uid) => ({
+    app_user_id: uid,
+    id: k.id,
+    table_or_type: k.tableOrType,
+    items: Array.isArray(k.items) ? k.items.map(compactKdsItem) : [],
+    status: k.status,
+    timestamp: k.timestamp,
+    kot_number: k.kotNumber,
+    completed_at: k.completedAt ?? null,
+    updated_at: new Date().toISOString()
+  }),
+  (r) => ({
+    id: r.id,
+    tableOrType: r.table_or_type,
+    items: Array.isArray(r.items) ? r.items.map(expandKdsItem) : [],
+    status: r.status,
+    timestamp: Number(r.timestamp),
+    kotNumber: r.kot_number,
+    completedAt: r.completed_at ? Number(r.completed_at) : undefined
+  })
 );
 
 const customersTable = new HybridTable<DBCustomer>(

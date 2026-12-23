@@ -27,7 +27,6 @@ export default defineConfig({
       ignored: [
         '**/.wwebjs_auth/**',
         '**/.wwebjs_cache/**',
-        '**/whatsapp-qr.png',
         '**/playwright-report/**',
         '**/test-results/**',
         '**/e2e/.auth/**',

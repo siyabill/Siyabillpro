@@ -34,7 +34,6 @@ vi.mock('../src/supabase', () => ({
 }));
 
 vi.mock('../src/db/sync', () => ({
-  enqueueSync: vi.fn(),
   runWithJwtRefresh: vi.fn((fn: any) => fn()),
 }));
 

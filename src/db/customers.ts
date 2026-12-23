@@ -1,6 +1,5 @@
 import { db } from './hybridTable';
 import { notifyGlobalChange } from './client';
-import { enqueueSync } from './sync';
 import { DBCustomer, DBPosCustomer } from './types';
 import { logger } from '../utils/logger';
 import { parseSplitPayment, formatSplitPayment, roundCurrency } from '../utils/billingMath';
@@ -193,14 +192,9 @@ export const mergeDuplicateCustomers = async (phone: string): Promise<DBCustomer
           // Main customer already has this bill credit; avoid double-counting its balance
           dupBalanceContribution = Math.max(0, roundCurrency(dupBalanceContribution - Number(tx.amount || 0)));
           await db.customerTransactions.delete(tx.id);
-          await enqueueSync('customer_transactions', 'delete', tx.id, null);
           continue;
         }
         await db.customerTransactions.update(tx.id, { customerId: mainCustomer.id });
-        const updatedTx = await db.customerTransactions.get(tx.id);
-        if (updatedTx) {
-          await enqueueSync('customer_transactions', 'put', tx.id, updatedTx);
-        }
         if (tx.relatedBillId && tx.type === 'credit') {
           existingBillIds.add(tx.relatedBillId);
         }
@@ -210,17 +204,12 @@ export const mergeDuplicateCustomers = async (phone: string): Promise<DBCustomer
 
       // 2. Delete the duplicate customer record
       await db.customers.delete(dup.id);
-      await enqueueSync('customers', 'delete', dup.id, null);
     }
 
     // 3. Update main customer with merged balance
     await db.customers.update(mainCustomer.id, { balance: mergedBalance });
     mainCustomer.balance = mergedBalance;
 
-    const updatedMain = await db.customers.get(mainCustomer.id);
-    if (updatedMain) {
-      await enqueueSync('customers', 'put', mainCustomer.id, updatedMain);
-    }
     await deduplicateCustomerTransactions(mainCustomer.id);
   }
 
@@ -266,10 +255,6 @@ export const deduplicateCustomerTransactions = async (customerId?: string) => {
                 amount: actualPaid,
                 note: `Payment received (₹${actualPaid.toFixed(2)}) via Split for Bill #${bill.billNumber ? bill.billNumber.toString().padStart(6, '0') : bill.id.slice(-6)}`
               });
-              const updated = await db.customerTransactions.get(tx.id);
-              if (updated) {
-                await enqueueSync('customer_transactions', 'put', tx.id, updated);
-              }
             }
           }
         } catch (_) { }
@@ -280,7 +265,6 @@ export const deduplicateCustomerTransactions = async (customerId?: string) => {
       logger.log(`[DB] Cleaning up ${toDelete.length} duplicate bill credit transactions`);
       for (const id of toDelete) {
         await db.customerTransactions.delete(id);
-        await enqueueSync('customer_transactions', 'delete', id, null);
       }
       notifyGlobalChange('customer_transactions');
     }

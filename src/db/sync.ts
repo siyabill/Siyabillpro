@@ -4,10 +4,6 @@ import { getTable, db, runWithJwtRefresh } from './hybridTable';
 import { logger } from '../utils/logger';
 import { handleCloudAutoPrint, startPrintQueueProcessor, stopPrintQueueProcessor } from './printQueue';
 
-export const enqueueSync = async (_tableName: string, _action: 'put' | 'delete', _recordId: string, _recordData: Record<string, any> | null) => {
-  // No-op in pure online mode
-};
-
 let currentSyncStatus: 'synced' | 'syncing' | 'offline' | 'error' = 'synced';
 const syncStatusListeners = new Set<(status: 'synced' | 'syncing' | 'offline' | 'error') => void>();
 
@@ -27,10 +23,6 @@ export const addSyncStatusListener = (callback: (status: 'synced' | 'syncing' | 
   return () => {
     syncStatusListeners.delete(callback);
   };
-};
-
-export const processSyncQueue = async () => {
-  // No-op in pure online mode
 };
 
 const activeTablePulls = new Map<string, Promise<boolean>>();
@@ -183,62 +175,6 @@ export const pullTable = async (tableName: string, userId: string): Promise<bool
   return promise;
 };
 
-// ── Staff Local-to-Cloud Sync Helper ──────────────────────────────────────────
-
-export const syncLocalStaffToSupabase = async (userId?: string) => {
-  const uid = userId || getUserId();
-  if (!supabase || !uid || !navigator.onLine) return;
-  try {
-    // 1. Staff Directory
-    const localStaff = await localDb.table('staff').toArray();
-    if (localStaff.length > 0) {
-      const rows = localStaff.map(s => db.staff.toRow(s, uid));
-      const { error } = await runWithJwtRefresh(() =>
-        supabase!.from('staff').upsert(rows, { onConflict: 'app_user_id,id' })
-      );
-      if (error) {
-        logger.error('[syncLocalStaffToSupabase] Error uploading staff:', error);
-      }
-    }
-
-    // 2. Staff Attendance
-    const localAtt = await localDb.table('staff_attendance').toArray();
-    if (localAtt.length > 0) {
-      const rows = localAtt.map(a => db.staffAttendance.toRow(a, uid));
-      for (let i = 0; i < rows.length; i += 100) {
-        const chunk = rows.slice(i, i + 100);
-        const { error } = await runWithJwtRefresh(() =>
-          supabase!.from('staff_attendance').upsert(chunk, { onConflict: 'app_user_id,id' })
-        );
-        if (error) {
-          logger.error('[syncLocalStaffToSupabase] Error uploading attendance chunk:', error);
-        }
-      }
-    }
-
-    // 3. Staff Advances
-    const localAdv = await localDb.table('staff_advances').toArray();
-    if (localAdv.length > 0) {
-      const rows = localAdv.map(v => db.staffAdvances.toRow(v, uid));
-      for (let i = 0; i < rows.length; i += 100) {
-        const chunk = rows.slice(i, i + 100);
-        const { error } = await runWithJwtRefresh(() =>
-          supabase!.from('staff_advances').upsert(chunk, { onConflict: 'app_user_id,id' })
-        );
-        if (error) {
-          logger.error('[syncLocalStaffToSupabase] Error uploading advances chunk:', error);
-        }
-      }
-    }
-    notifyGlobalChange('staff');
-    notifyGlobalChange('staff_attendance');
-    notifyGlobalChange('staff_advances');
-    logger.log('[DB] Local staff data synchronized with Supabase successfully.');
-  } catch (err) {
-    console.error('[syncLocalStaffToSupabase] Unexpected error:', err);
-  }
-};
-
 export const pullFromSupabase = async (skipTables: string[] = []) => {
   if (!supabase || !navigator.onLine) return;
   const userId = getUserId();
@@ -293,10 +229,6 @@ export const triggerPull = (forceFull: boolean = false) => {
   }
   if (pullTimeout) clearTimeout(pullTimeout);
   pullTimeout = setTimeout(() => { pullFromSupabase(); }, 300);
-};
-
-export const triggerSync = () => {
-  // No-op in pure online mode
 };
 
 // Adaptive polling configuration: longer interval when Realtime is healthy, exponential backoff on failures

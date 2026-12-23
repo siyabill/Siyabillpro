@@ -15,16 +15,12 @@ export { supabase } from './supabase';
 
 // ── Supabase & IndexedDB Synchronizer ─────────────────────────────────────────
 export {
-  enqueueSync,
   getSyncStatus,
   setSyncStatus,
   addSyncStatusListener,
-  processSyncQueue,
   pullTable,
   pullFromSupabase,
-  syncLocalStaffToSupabase,
   triggerPull,
-  triggerSync,
   startAutoPoll,
   stopAutoPoll,
   setupRealtime,

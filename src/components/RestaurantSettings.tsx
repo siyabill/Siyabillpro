@@ -140,9 +140,7 @@ export default function RestaurantSettings() {
     printerWidth: 32,
     printerMode: 'single',
     categoryLayout: 'sidebar',
-    billLanguage: 'en',
-    onlineDeliveryEnabled: true,
-    onlineTakeawayEnabled: true
+    billLanguage: 'en'
   });
 
   const [appVersion, setAppVersion] = useState(import.meta.env.VITE_APP_VERSION || '0.0.1');
@@ -522,9 +520,7 @@ export default function RestaurantSettings() {
         printerWidth: globalSettings.printerWidth || 32,
         printerMode: globalSettings.printerMode || 'single',
         categoryLayout: currentLayout,
-        billLanguage: localStorage.getItem('billLanguage') || globalSettings.billLanguage || 'en',
-        onlineDeliveryEnabled: globalSettings.onlineDeliveryEnabled !== false,
-        onlineTakeawayEnabled: globalSettings.onlineTakeawayEnabled !== false
+        billLanguage: localStorage.getItem('billLanguage') || globalSettings.billLanguage || 'en'
       });
       if (!isProfileLoadedRef.current) {
         isProfileLoadedRef.current = true;
@@ -760,8 +756,6 @@ export default function RestaurantSettings() {
         printerMode: formData.printerMode as 'single' | 'multiple',
         categoryLayout: formData.categoryLayout as 'top' | 'sidebar',
         billLanguage: formData.billLanguage,
-        onlineDeliveryEnabled: formData.onlineDeliveryEnabled,
-        onlineTakeawayEnabled: formData.onlineTakeawayEnabled,
         gstPercentage: existingSettings.gstPercentage ?? existingProfile.gstPercentage ?? 5
       } as any);
 

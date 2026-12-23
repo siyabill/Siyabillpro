@@ -32,13 +32,9 @@ const ALLOWED_RESTORE_TABLES = new Set([
   'categories',
   'menu_items',
   'bills',
-  'bill_items',
   'stock_items',
   'stock_transactions',
-  'kds_orders',
-  'staff_roles',
-  'staff_members',
-  'deleted_records'
+  'kds_orders'
 ]);
 
 const isSuperAdminUser = (u: User | null | undefined): boolean => {
@@ -741,7 +737,7 @@ export default function App() {
     if (!supabase) return;
     setBackupsLoading(true);
     try {
-      // Fetch all 14 tables in parallel for max performance
+      // Fetch all 10 existing ecosystem tables in parallel for max performance
       const [
         { data: licData, error: licErr },
         { data: plansData, error: plansErr },
@@ -750,13 +746,9 @@ export default function App() {
         { data: categoriesData, error: categoriesErr },
         { data: menuItemsData, error: menuItemsErr },
         { data: billsData, error: billsErr },
-        { data: billItemsData, error: billItemsErr },
         { data: stockItemsData, error: stockItemsErr },
         { data: stockTransData, error: stockTransErr },
-        { data: kdsOrdersData, error: kdsOrdersErr },
-        { data: staffRolesData, error: staffRolesErr },
-        { data: staffMembersData, error: staffMembersErr },
-        { data: deletedRecordsData, error: deletedRecordsErr }
+        { data: kdsOrdersData, error: kdsOrdersErr }
       ] = await Promise.all([
         supabase.from('licenses').select('*'),
         supabase.from('subscription_plans').select('*'),
@@ -765,13 +757,9 @@ export default function App() {
         supabase.from('categories').select('*'),
         supabase.from('menu_items').select('*'),
         supabase.from('bills').select('*'),
-        supabase.from('bill_items').select('*'),
         supabase.from('stock_items').select('*'),
         supabase.from('stock_transactions').select('*'),
-        supabase.from('kds_orders').select('*'),
-        supabase.from('staff_roles').select('*'),
-        supabase.from('staff_members').select('*'),
-        supabase.from('deleted_records').select('*')
+        supabase.from('kds_orders').select('*')
       ]);
 
       const backupQueryErrors = [
@@ -782,13 +770,9 @@ export default function App() {
         { table: 'categories', error: categoriesErr },
         { table: 'menu_items', error: menuItemsErr },
         { table: 'bills', error: billsErr },
-        { table: 'bill_items', error: billItemsErr },
         { table: 'stock_items', error: stockItemsErr },
         { table: 'stock_transactions', error: stockTransErr },
-        { table: 'kds_orders', error: kdsOrdersErr },
-        { table: 'staff_roles', error: staffRolesErr },
-        { table: 'staff_members', error: staffMembersErr },
-        { table: 'deleted_records', error: deletedRecordsErr }
+        { table: 'kds_orders', error: kdsOrdersErr }
       ].filter(entry => entry.error);
 
       if (backupQueryErrors.length > 0) {
@@ -806,13 +790,9 @@ export default function App() {
           categories: categoriesData || [],
           menu_items: menuItemsData || [],
           bills: billsData || [],
-          bill_items: billItemsData || [],
           stock_items: stockItemsData || [],
           stock_transactions: stockTransData || [],
-          kds_orders: kdsOrdersData || [],
-          staff_roles: staffRolesData || [],
-          staff_members: staffMembersData || [],
-          deleted_records: deletedRecordsData || []
+          kds_orders: kdsOrdersData || []
         },
         metadata: {
           licensesCount: (licData || []).length,
@@ -822,13 +802,9 @@ export default function App() {
           categoriesCount: (categoriesData || []).length,
           menuItemsCount: (menuItemsData || []).length,
           billsCount: (billsData || []).length,
-          billItemsCount: (billItemsData || []).length,
           stockItemsCount: (stockItemsData || []).length,
           stockTransCount: (stockTransData || []).length,
-          kdsOrdersCount: (kdsOrdersData || []).length,
-          staffRolesCount: (staffRolesData || []).length,
-          staffMembersCount: (staffMembersData || []).length,
-          deletedRecordsCount: (deletedRecordsData || []).length
+          kdsOrdersCount: (kdsOrdersData || []).length
         }
       };
 
@@ -853,13 +829,9 @@ export default function App() {
         snapshot.metadata.categoriesCount +
         snapshot.metadata.menuItemsCount +
         snapshot.metadata.billsCount +
-        snapshot.metadata.billItemsCount +
         snapshot.metadata.stockItemsCount +
         snapshot.metadata.stockTransCount +
-        snapshot.metadata.kdsOrdersCount +
-        snapshot.metadata.staffRolesCount +
-        snapshot.metadata.staffMembersCount +
-        snapshot.metadata.deletedRecordsCount;
+        snapshot.metadata.kdsOrdersCount;
 
       const newRecord = {
         id: `BK-${Date.now()}`,
@@ -942,13 +914,9 @@ export default function App() {
         const categories = validateTableRows('categories');
         const menu_items = validateTableRows('menu_items');
         const bills = validateTableRows('bills');
-        const bill_items = validateTableRows('bill_items');
         const stock_items = validateTableRows('stock_items');
         const stock_transactions = validateTableRows('stock_transactions');
         const kds_orders = validateTableRows('kds_orders');
-        const staff_roles = validateTableRows('staff_roles');
-        const staff_members = validateTableRows('staff_members');
-        const deleted_records = validateTableRows('deleted_records');
 
         // Compatibility with older backups
         const targetSettings = settings.length > 0 ? settings : settings_global;
@@ -959,9 +927,7 @@ export default function App() {
           targetSettings.length > 0 ? supabase.from('settings').upsert(targetSettings) : Promise.resolve({ error: null }),
           licenses.length > 0 ? supabase.from('licenses').upsert(licenses) : Promise.resolve({ error: null }),
           support_tickets.length > 0 ? supabase.from('support_tickets').upsert(support_tickets) : Promise.resolve({ error: null }),
-          deleted_records.length > 0 ? supabase.from('deleted_records').upsert(deleted_records) : Promise.resolve({ error: null }),
           categories.length > 0 ? supabase.from('categories').upsert(categories) : Promise.resolve({ error: null }),
-          staff_roles.length > 0 ? supabase.from('staff_roles').upsert(staff_roles) : Promise.resolve({ error: null }),
           stock_items.length > 0 ? supabase.from('stock_items').upsert(stock_items) : Promise.resolve({ error: null })
         ]);
 
@@ -973,7 +939,6 @@ export default function App() {
         // Phase 2 (Secondary dependent tables)
         const phase2Results = await Promise.all([
           menu_items.length > 0 ? supabase.from('menu_items').upsert(menu_items) : Promise.resolve({ error: null }),
-          staff_members.length > 0 ? supabase.from('staff_members').upsert(staff_members) : Promise.resolve({ error: null }),
           stock_transactions.length > 0 ? supabase.from('stock_transactions').upsert(stock_transactions) : Promise.resolve({ error: null }),
           bills.length > 0 ? supabase.from('bills').upsert(bills) : Promise.resolve({ error: null })
         ]);
@@ -985,7 +950,6 @@ export default function App() {
 
         // Phase 3 (Tertiary dependent tables)
         const phase3Results = await Promise.all([
-          bill_items.length > 0 ? supabase.from('bill_items').upsert(bill_items) : Promise.resolve({ error: null }),
           kds_orders.length > 0 ? supabase.from('kds_orders').upsert(kds_orders) : Promise.resolve({ error: null })
         ]);
 
@@ -998,7 +962,7 @@ export default function App() {
         const newRecord = {
           id: `RS-${Date.now()}`,
           timestamp: new Date().toISOString(),
-          totalRecords: (licenses.length + subscription_plans.length + support_tickets.length + targetSettings.length + categories.length + menu_items.length + bills.length + bill_items.length + stock_items.length + stock_transactions.length + kds_orders.length + staff_roles.length + staff_members.length + deleted_records.length),
+          totalRecords: (licenses.length + subscription_plans.length + support_tickets.length + targetSettings.length + categories.length + menu_items.length + bills.length + stock_items.length + stock_transactions.length + kds_orders.length),
           licensesCount: licenses.length,
           plansCount: subscription_plans.length,
           ticketsCount: support_tickets.length,
