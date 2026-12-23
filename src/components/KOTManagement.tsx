@@ -82,7 +82,7 @@ const getLocalDateString = (d: Date = new Date()): string =>
           showToast(`KOT #${targetKot.kotNumber} cancelled. (Slip print failed)`, 'info');
         }
       } else {
-        showToast(`KOT #${targetKot.kotNumber} cancelled. (Printer connect nahi hai, slip print nahi hui)`, 'info');
+        showToast(`KOT #${targetKot.kotNumber} canceled. (Printer not connected; slip was not printed)`, 'info');
       }
     } catch (err: any) {
       console.error('Failed to cancel KOT:', err);
@@ -97,7 +97,7 @@ const getLocalDateString = (d: Date = new Date()): string =>
       printerConnected = await ThermalPrinter.isKOTPrinterConnected();
     }
     if (!printerConnected) {
-      showToast('⚠️ Printer connect nahi hai! KOT reprint karne ke liye kripya printer connect karein.', 'error');
+      showToast('Printer is not connected! Please connect a printer to reprint this KOT.', 'error');
       return;
     }
     try {
@@ -336,7 +336,7 @@ const getLocalDateString = (d: Date = new Date()): string =>
         message={
           cancellingKot
             ? `Are you sure you want to cancel KOT #${cancellingKot.kotNumber} for ${cancellingKot.tableOrType}?` +
-              (!isPrinterConnected ? '\n\n⚠️ Note: Printer connect nahi hai. KOT KDS se cancel ho jayega lekin cancel slip print nahi hogi.' : '')
+              (!isPrinterConnected ? '\n\nNote: Printer is not connected. The KOT will be canceled in KDS, but no cancellation slip will print.' : '')
             : ''
         }
         onConfirm={executeCancelKot}

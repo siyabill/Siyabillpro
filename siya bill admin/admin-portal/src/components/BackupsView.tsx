@@ -30,7 +30,7 @@ export function BackupsView({
             <div>
               <h3 className="font-extrabold text-base text-white uppercase tracking-tight">Manual Backup Snapshot</h3>
               <p className="text-xs text-slate-350 font-medium mt-1 leading-relaxed">
-                Ecosystem data tables (licenses, custom plans, support tickets, and global configuration records) ka secure, consolidated backup compile karke direct local download chalu karein. Snapshot JSON packages are fully serialized.
+                Compile and download a consolidated JSON backup snapshot of all ecosystem tables (licenses, custom plans, support tickets, and global configuration records).
               </p>
             </div>
           </div>
@@ -56,7 +56,7 @@ export function BackupsView({
             <div>
               <h3 className="font-extrabold text-base text-white uppercase tracking-tight">Restore Backup Snapshot</h3>
               <p className="text-xs text-slate-350 font-medium mt-1 leading-relaxed">
-                Apne pehle se download kiye huye valid backup JSON snapshot package ko upload karein. Yeh database tables ko upsert karega, jisse plans, licenses, support tickets aur settings refresh ho jayengi.
+                Upload a previously downloaded backup JSON snapshot to restore and upsert plans, licenses, support tickets, and system settings.
               </p>
             </div>
           </div>

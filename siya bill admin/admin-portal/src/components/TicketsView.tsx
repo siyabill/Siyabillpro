@@ -310,7 +310,7 @@ export function TicketsView({
             <MessageSquare size={32} className="text-slate-650" />
             <div>
               <span className="block text-slate-400 font-black text-sm mb-1">Select a Support Ticket</span>
-              Helpdesk queue list me se kisi active ticket par click karein conversation dekhne aur reply karne ke liye.
+              Click any ticket in the support queue to view the conversation and send a reply.
             </div>
           </div>
         )}

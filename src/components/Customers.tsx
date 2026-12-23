@@ -428,7 +428,7 @@ export default function Customers({ initialSubTab = 'crm' }: CustomersProps = {}
                 }`}
               >
                 <BookOpen size={14} />
-                <span>Khata Book (खाता)</span>
+                <span>Credit Ledger</span>
                 {totalKhataOutstanding > 0 ? (
                   <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400">
                     ₹{totalKhataOutstanding.toFixed(0)}
@@ -752,7 +752,7 @@ export default function Customers({ initialSubTab = 'crm' }: CustomersProps = {}
                               ? 'bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-300 border-rose-500/30'
                               : 'bg-orange-500/10 hover:bg-orange-500/20 text-orange-700 dark:text-orange-300 border-orange-500/20'
                           }`}
-                          title="Open Khata Ledger"
+                          title="Open Credit Ledger"
                         >
                           <BookOpen size={13} />
                           Khata
@@ -858,7 +858,7 @@ export default function Customers({ initialSubTab = 'crm' }: CustomersProps = {}
 
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-bold text-slate-600 dark:text-slate-300">Credit (Udhar) Limit (₹)</label>
+                  <label className="text-xs font-bold text-slate-600 dark:text-slate-300">Credit Limit (₹)</label>
                   <div className="flex items-center gap-1">
                     {[-1000, -500, 500, 1000].map(delta => (
                       <button
@@ -1055,7 +1055,7 @@ export default function Customers({ initialSubTab = 'crm' }: CustomersProps = {}
                       className="px-3.5 py-2 bg-gradient-to-r from-orange-500 to-orange-600 hover:from-orange-600 hover:to-orange-700 text-white rounded-xl text-xs font-black shadow-md shadow-orange-500/20 transition-all cursor-pointer flex items-center gap-1.5 active:scale-95"
                     >
                       <BookOpen size={13} />
-                      Open Khata Ledger
+                      Open Credit Ledger
                     </button>
                   </div>
                 </div>

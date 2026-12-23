@@ -739,7 +739,7 @@ export default function OrderMenu({ tables, selectedTableId, onSelectTable, onUp
   const handlePrintAndSettle = async (shouldPrint: boolean = true) => {
     cancelPendingUpdate();
     if (paymentMethod === 'Credit' && (!customerName.trim() || !customerPhone.trim())) {
-      showToast('Customer name and phone number are required for Credit (Udhar) bills!', 'error');
+      showToast('Customer name and phone number are required for Credit bills!', 'error');
       setShowCustomer(true);
       return;
     }
@@ -939,7 +939,7 @@ export default function OrderMenu({ tables, selectedTableId, onSelectTable, onUp
         const qty = item.quantity || 0;
         if (qty > 10000) {
           const name = item.menuItem?.name || item.name || 'Item';
-          showToast(`${name} ki quantity ${qty} limit se zyada`, 'error');
+          showToast(`${name} quantity ${qty} exceeds the allowed limit`, 'error');
           return;
         }
       }
@@ -952,7 +952,7 @@ export default function OrderMenu({ tables, selectedTableId, onSelectTable, onUp
       }
 
       if (!printerConnected) {
-        showToast('⚠️ Printer connect nahi hai! KOT print karne ke liye kripya pehle printer connect karein.', 'error');
+        showToast('Printer is not connected! Please connect a printer before printing a KOT.', 'error');
         return;
       }
 
@@ -1005,11 +1005,11 @@ export default function OrderMenu({ tables, selectedTableId, onSelectTable, onUp
 
         await db.activeOrders.update(table.id, updates);
       } else {
-        showToast('⚠️ KOT print nahi ho saka. Kripya printer check karein.', 'error');
+        showToast('Could not print KOT. Please check your printer connection.', 'error');
       }
     } catch (e: any) {
       console.error('KOT Error:', e);
-      showToast(e?.message || '⚠️ Printer error! KOT print nahi ho saka.', 'error');
+      showToast(e?.message || 'Printer error! Could not print KOT.', 'error');
     } finally {
       setIsPrinting(false);
       isPrintingRef.current = false;
@@ -1070,7 +1070,7 @@ export default function OrderMenu({ tables, selectedTableId, onSelectTable, onUp
   const handleAddItem = (menuItem: MenuItem) => {
     if (!menuItem) return;
     if (isOutOfStock(menuItem)) {
-      showToast(`${menuItem.name} out of stock hai!`, 'error');
+      showToast(`${menuItem.name} is out of stock!`, 'error');
       return;
     }
     const targetId = menuItem.id;
@@ -1144,7 +1144,7 @@ export default function OrderMenu({ tables, selectedTableId, onSelectTable, onUp
 
   const handleItemClick = (item: DBMenuItem) => {
     if (isMenuItemFullyOutOfStock(item)) {
-      showToast(`${item.name} out of stock hai!`, 'error');
+      showToast(`${item.name} is out of stock!`, 'error');
       return;
     }
     if (item.variants && item.variants.length > 0) {
@@ -1397,7 +1397,7 @@ export default function OrderMenu({ tables, selectedTableId, onSelectTable, onUp
                     type="button"
                     onClick={() => handleUnmergeTable(sId)}
                     className="text-[11px] font-black text-white bg-amber-600 hover:bg-amber-700 active:bg-amber-800 flex items-center gap-1 px-2.5 py-1 rounded-md shadow-xs transition-all cursor-pointer"
-                    title={`Table ${sId} ko wapas pehle jaisa restore karein`}
+                    title={`Restore Table ${sId} back to its separate order`}
                   >
                     <Undo2 size={12} />
                     Unmerge T{sId}

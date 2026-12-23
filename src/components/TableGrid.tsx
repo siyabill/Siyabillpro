@@ -71,7 +71,7 @@ export default function TableGrid({ tables, onSelectTable, onAddTable, onOpenMer
           <button
             type="button"
             onClick={onOpenMergeModal}
-            title="Tables ko merge karein aur combined bill nikalein"
+            title="Merge multiple tables into a combined bill"
             className="px-3.5 py-2 bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white text-xs font-black rounded-xl shadow-md shadow-orange-500/15 transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
           >
             <GitMerge size={14} />

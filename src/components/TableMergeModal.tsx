@@ -106,10 +106,10 @@ export default function TableMergeModal({
             </div>
             <div>
               <h2 className="text-lg font-black text-gray-800 dark:text-slate-100">
-                Merge Tables / टेबल मर्ज
+                Merge Tables
               </h2>
               <p className="text-xs font-semibold text-gray-400 dark:text-slate-400">
-                Multiple tables ka bill ek saath banane ke liye tables ko merge karein
+                Combine orders from multiple tables into one bill
               </p>
             </div>
           </div>
@@ -125,7 +125,7 @@ export default function TableMergeModal({
         {/* Target Table Selector */}
         <div className="flex flex-col gap-2">
           <label className="text-xs font-black text-gray-600 dark:text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-            <span>1. Main Table (Jisme sabhi orders jodna hai)</span>
+            <span>1. Primary Table (Combine all orders here)</span>
           </label>
           <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
             {tables
@@ -165,7 +165,7 @@ export default function TableMergeModal({
         {/* Source Tables Multi-select */}
         <div className="flex flex-col gap-2">
           <label className="text-xs font-black text-gray-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-            <span>2. Merge hone wali Tables (Select karein)</span>
+            <span>2. Source Tables to Merge</span>
             <span className="text-[11px] font-bold text-orange-600 dark:text-orange-400 normal-case">
               {selectedSourceIds.length} Selected
             </span>
@@ -173,7 +173,7 @@ export default function TableMergeModal({
 
           {availableSourceTables.length === 0 ? (
             <div className="p-5 text-center bg-gray-50 dark:bg-slate-900/40 rounded-2xl border border-dashed border-gray-200 dark:border-slate-800 text-gray-400 dark:text-slate-500 text-xs font-semibold">
-              Koi doosri occupied table available nahi hai jise merge kiya ja sake.
+              No other occupied tables are available to merge.
             </div>
           ) : (
             <div className="flex flex-col gap-2 max-h-48 overflow-y-auto pr-1">
@@ -261,7 +261,7 @@ export default function TableMergeModal({
             <div className="flex items-start gap-2 bg-white/70 dark:bg-slate-900/60 p-2.5 rounded-xl border border-orange-100 dark:border-orange-900/30 text-[11px] text-gray-600 dark:text-slate-400 font-medium">
               <AlertCircle size={15} className="text-orange-500 shrink-0 mt-0.5" />
               <span>
-                <strong>Table {selectedSourceIds.join(', ')}</strong> ke sabhi orders <strong>Table {targetTableId}</strong> me merge ho jayenge aur Table {selectedSourceIds.join(', ')} khali ho jayegi.
+                All orders from <strong>Table {selectedSourceIds.join(', ')}</strong> will be merged into <strong>Table {targetTableId}</strong>, and Table {selectedSourceIds.join(', ')} will be cleared.
               </span>
             </div>
           </div>

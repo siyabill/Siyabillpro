@@ -315,7 +315,7 @@ function createWindow() {
         }
       } else {
         const { dialog } = require('electron');
-        dialog.showErrorBox('No COM Ports Found', 'Koi bhi COM port detect nahi hua. Kripya check karein ki printer connect hai aur uske Virtual COM (VCP) drivers install hain ya nahi.');
+        dialog.showErrorBox('No COM Ports Found', 'No COM ports were detected. Please verify that your printer is connected and its Virtual COM (VCP) drivers are installed.');
         callback(''); // No ports found
       }
     });

@@ -356,7 +356,7 @@ export default function CounterCashTab({
             <h2 className="text-xl font-black tracking-tight">Counter Cash & Coin Closing Register</h2>
           </div>
           <p className="text-xs text-purple-200/80 font-medium mt-1.5 max-w-2xl leading-relaxed">
-            Night closing cash drawer tally (गल्ला क्लोजिंग): Separate large notes (<strong>₹500, ₹200, ₹100, ₹50</strong>) for the owner pickup, and preserve small notes &amp; coins (<strong>₹20, ₹10, ₹5 notes + coins</strong>) in the counter for next morning's opening float.
+            Night closing cash drawer tally: Separate large notes (<strong>₹500, ₹200, ₹100, ₹50</strong>) for owner pickup, and keep small notes &amp; coins (<strong>₹20, ₹10, ₹5 notes + coins</strong>) in the drawer for tomorrow's opening float.
           </p>
         </div>
 
@@ -411,7 +411,7 @@ export default function CounterCashTab({
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-1.5">
               <span className="text-[11px] font-black text-amber-600 dark:text-amber-400 uppercase tracking-wider">
-                Owner Takeaway (बड़े नोट)
+                Owner Pickup (Large Notes)
               </span>
               <span className="px-1.5 py-0.5 bg-amber-100 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 rounded text-[9px] font-black uppercase">
                 Pickup
@@ -456,7 +456,7 @@ export default function CounterCashTab({
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-1.5">
               <span className="text-[11px] font-black text-emerald-600 dark:text-emerald-400 uppercase tracking-wider">
-                Counter Float (गल्ले में चेंज)
+                Counter Float (Change)
               </span>
               <span className="px-1.5 py-0.5 bg-emerald-100 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 rounded text-[9px] font-black uppercase">
                 Next Day
@@ -523,7 +523,7 @@ export default function CounterCashTab({
                 </div>
                 <div>
                   <h3 className="font-black text-sm text-gray-900 dark:text-slate-100">
-                    Large Notes (बड़े नोट - Owner Pickup)
+                    Large Notes (Owner Pickup)
                   </h3>
                   <p className="text-xs text-gray-400 dark:text-slate-500 font-semibold">
                     These notes are normally handed over to the restaurant owner at day closing
@@ -603,10 +603,10 @@ export default function CounterCashTab({
                 </div>
                 <div>
                   <h3 className="font-black text-sm text-gray-900 dark:text-slate-100">
-                    Small Notes & Coins (छोटे नोट व सिक्के - Counter Float)
+                    Small Notes & Coins (Counter Float)
                   </h3>
                   <p className="text-xs text-gray-400 dark:text-slate-500 font-semibold">
-                    Kept in the drawer for tomorrow's opening change (गल्ले में छोड़ा गया चेंज)
+                    Kept in the drawer for tomorrow's opening change
                   </p>
                 </div>
               </div>
@@ -618,7 +618,7 @@ export default function CounterCashTab({
             {/* Small Notes */}
             <div className="mb-4">
               <span className="text-[10px] font-black uppercase text-gray-400 dark:text-slate-500 tracking-wider mb-3 block">
-                Small Notes (छोटे नोट)
+                Small Notes
               </span>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {SMALL_NOTE_VALUES.map(val => {
@@ -678,7 +678,7 @@ export default function CounterCashTab({
             {/* Coins */}
             <div>
               <span className="text-[10px] font-black uppercase text-gray-400 dark:text-slate-500 tracking-wider mb-3 block">
-                Coins (सिक्के)
+                Coins
               </span>
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                 {COIN_VALUES.map(val => {

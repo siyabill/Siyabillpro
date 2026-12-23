@@ -129,7 +129,7 @@ export function useAppSetup() {
         setBlockWarningCount(data.warning_count || 5);
       } else if (data?.warning_count) {
         showToast(
-          `⚠️ Warning ${data.warning_count}/5: Bill rate limit exceed hui. 5 violations ke baad account 2 ghante block hoga.`,
+          `Warning ${data.warning_count}/5: Bill rate limit exceeded. Your account will be temporarily paused for 2 hours after 5 violations.`,
           'error'
         );
       }

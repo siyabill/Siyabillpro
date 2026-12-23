@@ -362,15 +362,15 @@ export default function RestaurantSettings() {
       const res = await persistFestivalSettings({ festivalDiscountEnabled: nextState });
       if (nextState) {
         if (res.serverSaved) {
-          showToast('🎉 Festival Discount चालू हो गया और Cloud Server पर सेव हो गया!', 'success');
+          showToast('Festival Discount enabled and saved to the cloud server!', 'success');
         } else {
-          showToast('🎉 Festival Discount चालू हो गया! (सभी बिलों पर automatic छूट लागू होगी)', 'success');
+          showToast('Festival Discount enabled! (Automatic discount will apply to all eligible bills)', 'success');
         }
       } else {
         if (res.serverSaved) {
-          showToast('Festival Discount बंद कर दिया गया और सर्वर पर अपडेट हो गया।', 'info');
+          showToast('Festival Discount disabled and updated on the cloud server.', 'info');
         } else {
-          showToast('Festival Discount बंद कर दिया गया।', 'info');
+          showToast('Festival Discount disabled.', 'info');
         }
       }
     } catch (err: any) {
@@ -385,9 +385,9 @@ export default function RestaurantSettings() {
     try {
       const res = await persistFestivalSettings();
       if (res.serverSaved) {
-        showToast('🎉 Festival Offer Settings क्लाउड सर्वर पर सुरक्षित सेव हो गईं!', 'success');
+        showToast('Festival Offer settings saved to the cloud server!', 'success');
       } else {
-        showToast('🎉 Festival Offer Settings सुरक्षित हो गईं!', 'success');
+        showToast('Festival Offer settings saved!', 'success');
       }
     } catch (err: any) {
       console.error('Error saving festival discount:', err);
@@ -439,7 +439,7 @@ export default function RestaurantSettings() {
       if (existingSys) {
         await db.restaurantSettings.update('global', { gstPercentage: parsedGst } as any);
       }
-      showToast('Restaurant Profile & Festival Offer Cloud Server पर सुरक्षित सेव हो गया!', 'success');
+      showToast('Restaurant Profile and Festival Offer saved to the cloud server!', 'success');
     } catch (err: any) {
       console.error('Error saving profile:', err);
       showToast(`Error saving profile: ${err.message}`, 'error');
@@ -1117,7 +1117,7 @@ export default function RestaurantSettings() {
                     <div>
                       <div className="flex items-center gap-2">
                         <h4 className="font-bold text-sm text-gray-800 dark:text-slate-200 transition-colors">
-                          Festival & Auto Discount Offer (त्योहार / स्पेशल छूट)
+                          Festival & Auto Discount Offer
                         </h4>
                         {profileFormData.festivalDiscountEnabled && (
                           <span className="bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400 text-[10px] px-2 py-0.5 rounded-full font-bold border border-emerald-200 dark:border-emerald-800">
@@ -1126,7 +1126,7 @@ export default function RestaurantSettings() {
                         )}
                       </div>
                       <p className="text-xs text-gray-500 dark:text-slate-400 transition-colors">
-                        Durga Puja, Diwali ya kisi bhi festival par sabhi bills par automatic discount chalayein.
+                        Automatically apply a seasonal or promotional discount to all eligible bills.
                       </p>
                     </div>
                   </div>
@@ -1166,7 +1166,7 @@ export default function RestaurantSettings() {
                     <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3.5">
                       <div className="flex flex-col gap-1.5 sm:col-span-2">
                         <label className="text-xs font-bold text-gray-700 dark:text-slate-300">
-                          Offer / Festival Name (ऑफर का नाम)
+                          Offer / Festival Name
                         </label>
                         <input
                           type="text"
@@ -1187,7 +1187,7 @@ export default function RestaurantSettings() {
 
                       <div className="flex flex-col gap-1.5">
                         <label className="text-xs font-bold text-gray-700 dark:text-slate-300">
-                          Discount Type (प्रकार)
+                          Discount Type
                         </label>
                         <select
                           name="festivalDiscountType"
@@ -1199,8 +1199,8 @@ export default function RestaurantSettings() {
                           }}
                           className="px-3 py-2.5 rounded-xl border border-gray-200 dark:border-slate-700 font-bold text-sm bg-white dark:bg-slate-800 text-gray-800 dark:text-slate-200 focus:outline-none focus:border-indigo-500 cursor-pointer"
                         >
-                          <option value="percentage">Percentage (% छूट)</option>
-                          <option value="amount">Flat Amount (₹ छूट)</option>
+                          <option value="percentage">Percentage (% off)</option>
+                          <option value="amount">Flat Amount (₹ off)</option>
                         </select>
                       </div>
 
@@ -1293,7 +1293,7 @@ export default function RestaurantSettings() {
 
                       <div className="flex flex-col gap-1.5 sm:col-span-2">
                         <label className="text-xs font-bold text-gray-700 dark:text-slate-300">
-                          Minimum Bill Amount (न्यूनतम बिल राशि ₹)
+                          Minimum Bill Amount (₹)
                         </label>
                         <input
                           type="number"
@@ -1307,12 +1307,12 @@ export default function RestaurantSettings() {
                           onBlur={() => {
                             persistFestivalSettings({ festivalDiscountMinOrder: profileFormData.festivalDiscountMinOrder });
                           }}
-                          placeholder="0 (Sabhi bills par apply karne ke liye 0 rakhein)"
+                          placeholder="0 (Enter 0 to apply to all bills)"
                           min="0"
                           className="input-premium"
                         />
                         <span className="text-[11px] text-gray-400 dark:text-slate-500">
-                          0 rakhenge to har bill par automatic discount lagega.
+                          Set to 0 to apply this automatic discount to every bill.
                         </span>
                       </div>
 

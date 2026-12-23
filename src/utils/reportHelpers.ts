@@ -43,6 +43,40 @@ export interface ReportStats {
   categoryStats: Record<string, { qty: number; revenue: number }>;
 }
 
+export const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
+
+/**
+ * Counts how many times each weekday (0=Sunday ... 6=Saturday) actually occurs
+ * inside the inclusive [startDate, endDate] calendar range (YYYY-MM-DD).
+ * Uses UTC arithmetic to prevent DST shifts.
+ */
+export function countWeekdaysInRange(startDate: string, endDate: string): number[] {
+  const counts = [0, 0, 0, 0, 0, 0, 0];
+  try {
+    const startParts = startDate.split('-').map(Number);
+    const endParts = endDate.split('-').map(Number);
+    if (startParts.length !== 3 || endParts.length !== 3) return counts;
+    const startMs = Date.UTC(startParts[0], startParts[1] - 1, startParts[2]);
+    const endMs = Date.UTC(endParts[0], endParts[1] - 1, endParts[2]);
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) return counts;
+
+    const totalDays = Math.floor((endMs - startMs) / 86_400_000) + 1;
+    const fullWeeks = Math.floor(totalDays / 7);
+    const remainder = totalDays % 7;
+    const startDay = new Date(startMs).getUTCDay();
+
+    for (let i = 0; i < 7; i++) {
+      counts[i] = fullWeeks;
+    }
+    for (let r = 0; r < remainder; r++) {
+      counts[(startDay + r) % 7] += 1;
+    }
+  } catch (e) {
+    console.error('Error calculating weekday counts:', e);
+  }
+  return counts;
+}
+
 export const calculateBackendStats = (
   bills: DBBill[] | undefined,
   startDate: string,
@@ -78,30 +112,11 @@ export const calculateBackendStats = (
   const itemStats: Record<string, { qty: number; revenue: number; category: string }> = {};
   const categoryStats: Record<string, { qty: number; revenue: number }> = {};
 
-  // Count occurrences of each weekday in the selected range to get an accurate average
-  const weekdayCounts = [0, 0, 0, 0, 0, 0, 0]; // 0 = Sunday, 1 = Monday...
-  try {
-    const startParts = startDate.split('-').map(Number);
-    const endParts = endDate.split('-').map(Number);
-    if (startParts.length === 3 && endParts.length === 3) {
-      const startD = new Date(startParts[0], startParts[1] - 1, startParts[2]);
-      const endD = new Date(endParts[0], endParts[1] - 1, endParts[2]);
-      const tempDate = new Date(startD);
-      let safetyCount = 0;
-      while (tempDate <= endD && safetyCount < 400) {
-        weekdayCounts[tempDate.getDay()] += 1;
-        tempDate.setDate(tempDate.getDate() + 1);
-        safetyCount++;
-      }
-    }
-  } catch (e) {
-    console.error('Error calculating weekday counts:', e);
-  }
-
-  const weekdayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  // Count exact occurrences of each weekday inside the selected date range (0 if outside range)
+  const weekdayCounts = countWeekdaysInRange(startDate, endDate);
   const weekdayStats: Record<string, { day: string; sales: number; orders: number; count: number }> = {};
-  weekdayNames.forEach((day, index) => {
-    weekdayStats[day] = { day, sales: 0, orders: 0, count: weekdayCounts[index] || 1 };
+  WEEKDAY_NAMES.forEach((day, index) => {
+    weekdayStats[day] = { day, sales: 0, orders: 0, count: weekdayCounts[index] };
   });
 
   for (const b of bills) {
@@ -172,7 +187,7 @@ export const calculateBackendStats = (
     dailyStats[dateStr].sales += receivedAmount;
 
     const billDate = new Date(b.timestamp);
-    const dayName = weekdayNames[billDate.getDay()];
+    const dayName = WEEKDAY_NAMES[billDate.getDay()];
     if (weekdayStats[dayName]) {
       weekdayStats[dayName].sales += receivedAmount;
       weekdayStats[dayName].orders += 1;

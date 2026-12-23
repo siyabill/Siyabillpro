@@ -661,7 +661,7 @@ export default function App() {
       const { data: updatedRow, error } = await supabase.rpc('append_ticket_reply', {
         p_ticket_id: ticketId,
         p_message: cleanReply,
-        p_sender_name: 'Super Admin Guddu Ji'
+        p_sender_name: 'Super Admin'
       });
 
       if (error) throw error;

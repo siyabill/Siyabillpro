@@ -20,9 +20,12 @@ import {
 } from 'lucide-react';
 import {
   calculateBackendStats,
+  countWeekdaysInRange,
+  WEEKDAY_NAMES,
   formatDateStr,
   fastFormatDate
 } from '../utils/reportHelpers';
+import { computeNiceScale, formatCompactInr, formatInrExact } from '../utils/chartMath';
 import { downloadGstr1Workbook } from '../utils/gstExport';
 
 import SummaryTab from './reports/SummaryTab';
@@ -248,13 +251,16 @@ export default function Reports() {
           sumDisc += rDisc;
 
           const pb = (row.payment_breakdown || {}) as Record<string, unknown>;
+          let rowUnpaid = 0;
           for (const [method, val] of Object.entries(pb)) {
             const amt = Number(val || 0);
             paymentTotals[method] = (paymentTotals[method] || 0) + amt;
             if (method === 'Credit' || method === 'Udhar' || method === 'Unpaid') {
               sumUnpaid += amt;
+              rowUnpaid += amt;
             }
           }
+          dailyStatsMap[label].sales = Math.max(0, rSales - rowUnpaid);
         }
 
         const itemStatsMap = (rpcData?.itemStats || {}) as Record<string, { qty: number; revenue: number; category: string }>;
@@ -266,17 +272,19 @@ export default function Reports() {
           categoryStatsMap[cat].revenue += Number(item.revenue || 0);
         }
 
-        const weekdayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+        const weekdayCounts = countWeekdaysInRange(startDate, endDate);
         const weekdayMap: Record<string, { day: string; sales: number; orders: number; count: number }> = {};
-        weekdayNames.forEach(day => {
-          weekdayMap[day] = { day, sales: 0, orders: 0, count: 1 };
+        WEEKDAY_NAMES.forEach((day, idx) => {
+          weekdayMap[day] = { day, sales: 0, orders: 0, count: weekdayCounts[idx] };
         });
         for (const row of rows) {
           const dParts = String(row.sale_date).split('-').map(Number);
           if (dParts.length === 3) {
-            const dayName = weekdayNames[new Date(dParts[0], dParts[1] - 1, dParts[2]).getDay()];
+            const dayName = WEEKDAY_NAMES[new Date(dParts[0], dParts[1] - 1, dParts[2]).getDay()];
             if (weekdayMap[dayName]) {
-              weekdayMap[dayName].sales += Number(row.total_sales || 0);
+              const pb = (row.payment_breakdown || {}) as Record<string, unknown>;
+              const rowUnpaid = Number(pb['Credit'] || 0) + Number(pb['Udhar'] || 0) + Number(pb['Unpaid'] || 0);
+              weekdayMap[dayName].sales += Math.max(0, Number(row.total_sales || 0) - rowUnpaid);
               weekdayMap[dayName].orders += Number(row.bill_count || 0);
             }
           }
@@ -798,7 +806,7 @@ export default function Reports() {
           ['Cash', `Rs. ${(paymentStats['Cash'] || 0).toFixed(2)}`],
           ['UPI', `Rs. ${(paymentStats['UPI'] || 0).toFixed(2)}`],
           ['Card', `Rs. ${(paymentStats['Card'] || 0).toFixed(2)}`],
-          ['Credit (Udhar)', `Rs. ${(paymentStats['Credit'] || 0).toFixed(2)}`],
+          ['Credit', `Rs. ${(paymentStats['Credit'] || 0).toFixed(2)}`],
           ['Unpaid', `Rs. ${(paymentStats['Unpaid'] || 0).toFixed(2)}`],
         ];
         autoTable(doc, { head: [['Metric / Breakdown', 'Value']], body, startY: 30, ...styles });
@@ -1022,7 +1030,7 @@ export default function Reports() {
                     const amt = paymentStats[pm] || 0;
                     return (
                       <div key={pm} className="grid grid-cols-2 p-3.5 border-b border-gray-50 dark:border-slate-800/40 last:border-0 font-bold text-sm text-gray-700 dark:text-slate-300">
-                        <span>{pm === 'Credit' ? 'Credit (Udhar)' : pm === 'Unpaid' ? 'Unpaid' : pm}</span>
+                        <span>{pm === 'Credit' ? 'Customer Credit' : pm === 'Unpaid' ? 'Unpaid' : pm}</span>
                         <span className="text-right font-black">₹{amt.toFixed(2)}</span>
                       </div>
                     );
@@ -1081,7 +1089,7 @@ export default function Reports() {
               <div>
                 <h4 className="text-xs font-black text-purple-950 dark:text-purple-300">Staff Holiday Planning Guidance</h4>
                 <p className="text-xs text-purple-800 dark:text-purple-400 font-semibold mt-0.5">
-                  This graph aggregates data across all weeks in the selected date range. The day tagged <strong>"Best for Holiday"</strong> experiences the lowest sales and customer traffic, making it the ideal day for staff weekly off.
+                  This chart calculates the <strong>average daily received sales</strong> for each day of the week across the selected range (Total Sales ÷ Number of times that weekday occurred). The day tagged <strong>"Best Day Off"</strong> has the lowest average sales, making it ideal for scheduling staff weekly days off.
                 </p>
               </div>
             </div>
@@ -1090,28 +1098,42 @@ export default function Reports() {
               {weekdayStats.length === 0 ? (
                 <div className="h-full flex items-center justify-center text-gray-400 dark:text-slate-500 font-semibold">No sales data available.</div>
               ) : (() => {
-                const maxAvgSales = Math.max(...weekdayStats.map((s: any) => s.sales / s.count), 1);
-                const sortedByAvg = [...weekdayStats].sort((a: any, b: any) => (a.sales / a.count) - (b.sales / b.count));
-                const hasSales = weekdayStats.some((s: any) => s.sales > 0);
-                const lowestDay = hasSales ? sortedByAvg[0]?.day : null;
-                const highestDay = hasSales ? sortedByAvg[sortedByAvg.length - 1]?.day : null;
+                const totalDaysInRange = weekdayStats.reduce((sum: number, s: any) => sum + (s.count || 0), 0);
+                const avgList = weekdayStats.map((s: any) => ({
+                  ...s,
+                  avgSales: s.count > 0 ? s.sales / s.count : 0,
+                  avgOrders: s.count > 0 ? s.orders / s.count : 0,
+                }));
+                const inRangeDays = avgList.filter((s: any) => s.count > 0);
+                const maxAvgSales = Math.max(...inRangeDays.map((s: any) => s.avgSales), 0);
+                const activeDays = inRangeDays.filter((s: any) => s.avgSales > 0);
+                const sortedByAvg = [...activeDays].sort((a: any, b: any) => a.avgSales - b.avgSales);
+                // Only crown Peak / Best for Holiday when at least one full week is selected
+                const showDayBadges = totalDaysInRange >= 7;
+                const lowestDay = showDayBadges && sortedByAvg.length > 1 ? sortedByAvg[0]?.day : null;
+                const highestDay = showDayBadges && sortedByAvg.length > 0 ? sortedByAvg[sortedByAvg.length - 1]?.day : null;
 
                 return (
-                  <div className="flex flex-col gap-4">
-                    {weekdayStats.map((item: any) => {
-                      const avgSales = item.sales / item.count;
-                      const salesPct = (avgSales / maxAvgSales) * 100;
+                  <div className="flex flex-col gap-3">
+                    {!showDayBadges && (
+                      <div className="text-xs font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 rounded-xl px-4 py-2.5">
+                        Select <strong>7 Days</strong>, <strong>30 Days</strong>, or longer for accurate weekday comparisons and staff day-off recommendations.
+                      </div>
+                    )}
+                    {avgList.map((item: any) => {
+                      const outOfRange = item.count === 0;
+                      const salesPct = !outOfRange && maxAvgSales > 0 ? (item.avgSales / maxAvgSales) * 100 : 0;
                       const isLowest = item.day === lowestDay;
                       const isHighest = item.day === highestDay;
 
                       return (
-                        <div key={item.day} className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4 group hover:bg-gray-50 dark:hover:bg-slate-800/40 rounded-xl px-3 py-2.5 transition-all border border-transparent hover:border-gray-100 dark:hover:border-slate-800">
-                          <div className="w-40 shrink-0 flex flex-col gap-0.5">
-                            <div className="flex items-center gap-1.5">
+                        <div key={item.day} className={`flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4 group rounded-xl px-3 py-2.5 transition-all border border-transparent ${outOfRange ? 'opacity-50' : 'hover:bg-gray-50 dark:hover:bg-slate-800/40 hover:border-gray-100 dark:hover:border-slate-800'}`}>
+                          <div className="w-44 shrink-0 flex flex-col gap-0.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
                               <span className="font-black text-xs text-gray-800 dark:text-slate-200">{item.day}</span>
                               {isLowest && (
                                 <span className="bg-emerald-50 dark:bg-emerald-950/30 text-emerald-600 dark:text-emerald-400 border border-emerald-100 dark:border-emerald-900/30 px-1.5 py-0.5 rounded text-[9px] font-black uppercase tracking-wider">
-                                  Best for Holiday
+                                  Best Day Off
                                 </span>
                               )}
                               {isHighest && (
@@ -1121,38 +1143,43 @@ export default function Reports() {
                               )}
                             </div>
                             <span className="text-[10px] font-bold text-gray-400 dark:text-slate-500">
-                              Based on {item.count} week{item.count > 1 ? 's' : ''} in range
+                              {outOfRange
+                                ? 'Not in selected range'
+                                : `${item.count} ${item.day}${item.count > 1 ? 's' : ''} · Avg ${item.avgOrders.toFixed(1)} bills/day`}
                             </span>
                           </div>
 
-                          <div className="flex-1 flex flex-col gap-1">
-                            <div className="flex items-center gap-3">
-                              <div className="flex-1 bg-gray-100 dark:bg-slate-800 h-6 rounded-lg overflow-hidden relative">
-                                <div 
-                                  className={`h-full bg-gradient-to-r ${isLowest ? 'from-emerald-400 to-teal-400' : isHighest ? 'from-rose-500 to-orange-500' : 'from-purple-500 to-indigo-500'} rounded-lg flex items-center justify-end pr-2.5 transition-all duration-700`}
-                                  style={{ width: `${Math.max(salesPct, 12)}%` }}
+                          <div className="flex-1 flex items-center gap-3">
+                            <div className="flex-1 bg-gray-100 dark:bg-slate-800 h-6 rounded-lg overflow-hidden relative">
+                              {!outOfRange && item.avgSales > 0 && (
+                                <div
+                                  className={`h-full bg-gradient-to-r ${isLowest ? 'from-emerald-400 to-teal-400' : isHighest ? 'from-rose-500 to-orange-500' : 'from-purple-500 to-indigo-500'} rounded-lg flex items-center justify-end pr-2.5 transition-all duration-500`}
+                                  style={{ width: `${salesPct}%` }}
                                 >
-                                  {salesPct > 20 && (
-                                    <span className="text-[10px] font-black text-white">
-                                      ₹{avgSales.toFixed(0)}/day avg
+                                  {salesPct >= 28 && (
+                                    <span className="text-[10px] font-black text-white whitespace-nowrap">
+                                      {formatInrExact(item.avgSales)}/day
                                     </span>
                                   )}
                                 </div>
-                                {salesPct <= 20 && (
-                                  <span className="absolute left-2.5 top-1 text-[10px] font-bold text-gray-600 dark:text-slate-400">
-                                    ₹{avgSales.toFixed(0)}/day avg
-                                  </span>
-                                )}
-                              </div>
+                              )}
+                              {salesPct < 28 && (
+                                <span
+                                  className="absolute top-1/2 -translate-y-1/2 text-[10px] font-bold text-gray-600 dark:text-slate-400 whitespace-nowrap"
+                                  style={{ left: !outOfRange && item.avgSales > 0 ? `calc(${Math.min(salesPct, 65)}% + 8px)` : '10px' }}
+                                >
+                                  {outOfRange ? '—' : item.avgSales > 0 ? `${formatInrExact(item.avgSales)}/day` : 'No sales (₹0)'}
+                                </span>
+                              )}
                             </div>
                           </div>
 
-                          <div className="w-32 text-right shrink-0 flex flex-col gap-0.5">
+                          <div className="w-36 text-right shrink-0 flex flex-col gap-0.5">
                             <span className="font-black text-xs text-gray-700 dark:text-slate-300">
-                              Total: ₹{item.sales.toFixed(0)}
+                              {outOfRange ? '—' : `Total: ${formatInrExact(item.sales)}`}
                             </span>
                             <span className="text-[10px] font-bold text-gray-400 dark:text-slate-500">
-                              {item.orders} bill{item.orders !== 1 ? 's' : ''} total
+                              {outOfRange ? 'Outside range' : `${item.orders} bill${item.orders !== 1 ? 's' : ''} total`}
                             </span>
                           </div>
                         </div>
@@ -1262,35 +1289,54 @@ export default function Reports() {
                       </div>
                     </div>
 
-                    <div className="bg-gray-50/30 dark:bg-slate-900/10 border border-gray-100 dark:border-slate-800 rounded-3xl p-6 flex flex-col gap-4 items-center justify-center min-h-[300px]">
-                      <h3 className="text-xs font-black uppercase text-gray-400 dark:text-slate-500 tracking-wider">Hourly Performance Chart</h3>
-                      
-                      {(() => {
-                        const width = 280;
-                        const height = 180;
-                        const paddingLeft = 35;
-                        const paddingRight = 10;
-                        const paddingTop = 15;
-                        const paddingBottom = 25;
+                    <div className="bg-gray-50/30 dark:bg-slate-900/20 border border-gray-100 dark:border-slate-800 rounded-3xl p-5 flex flex-col gap-4 min-h-[320px]">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-xs font-black uppercase text-gray-500 dark:text-slate-400 tracking-wider">Hourly Revenue Chart</h3>
+                        <span className="text-[10px] font-bold text-gray-400">24h span</span>
+                      </div>
 
+                      {(() => {
+                        const hoursNumeric = hourlyList.map(h => parseInt(h.hour.slice(0, 2), 10)).filter(Number.isFinite);
+                        const minH = Math.min(...hoursNumeric);
+                        const maxH = Math.max(...hoursNumeric);
+                        const hourlyMap = new Map(hourlyList.map(h => [parseInt(h.hour.slice(0, 2), 10), h]));
+                        const fullSpan = [];
+                        for (let h = minH; h <= maxH; h++) {
+                          const existing = hourlyMap.get(h);
+                          const label = `${String(h).padStart(2, '0')}:00 - ${String(h + 1).padStart(2, '0')}:00`;
+                          fullSpan.push(existing || { hour: label, sales: 0, orders: 0 });
+                        }
+
+                        const scale = computeNiceScale(maxHourlySales, 4);
+                        const totalDaySales = fullSpan.reduce((s, x) => s + Number(x.sales || 0), 0);
+                        const avgActiveHour = hourlyList.length > 0 ? totalDaySales / hourlyList.length : 0;
+
+                        const width = 460;
+                        const height = 220;
+                        const paddingLeft = 48;
+                        const paddingRight = 14;
+                        const paddingTop = 18;
+                        const paddingBottom = 30;
                         const chartWidth = width - paddingLeft - paddingRight;
                         const chartHeight = height - paddingTop - paddingBottom;
-                        const barWidth = Math.max(4, Math.floor(chartWidth / hourlyList.length) - 6);
+                        const slotW = chartWidth / Math.max(1, fullSpan.length);
+                        const barWidth = Math.min(34, Math.max(6, slotW * 0.62));
+                        const avgLineY = paddingTop + chartHeight - (avgActiveHour / scale.max) * chartHeight;
 
-                        const points = hourlyList.map((item, idx) => {
-                          const x = paddingLeft + idx * (chartWidth / hourlyList.length) + 3;
-                          const barHeight = (item.sales / maxHourlySales) * chartHeight;
-                          const y = height - paddingBottom - barHeight;
-                          return { x, y, barHeight, ...item };
+                        const points = fullSpan.map((item, idx) => {
+                          const cx = paddingLeft + idx * slotW + slotW / 2;
+                          const barHeight = item.sales > 0 ? Math.max(2, (item.sales / scale.max) * chartHeight) : 0;
+                          const y = paddingTop + chartHeight - barHeight;
+                          return { cx, y, barHeight, ...item };
                         });
 
-                        const activeHour = hoveredHour 
-                          ? points.find((p) => p.hour === hoveredHour)
-                          : peakHourObj ? points.find((p) => p.hour === peakHourObj.hour) : null;
+                        const activeHour = hoveredHour
+                          ? points.find((p) => p.hour === hoveredHour) || null
+                          : peakHourObj ? points.find((p) => p.hour === peakHourObj.hour) || null : null;
 
                         return (
-                          <div className="relative w-full flex flex-col items-center gap-4">
-                            <svg viewBox={`0 0 ${width} ${height}`} className="w-full overflow-visible">
+                          <div className="relative w-full flex flex-col gap-3 flex-1 justify-between">
+                            <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto" role="img" aria-label="Hourly Revenue Chart">
                               <defs>
                                 <linearGradient id="hourGrad" x1="0" y1="0" x2="0" y2="1">
                                   <stop offset="0%" stopColor="#f97316" />
@@ -1298,84 +1344,92 @@ export default function Reports() {
                                 </linearGradient>
                               </defs>
 
-                              {[0, 0.5, 1].map((ratio, idx) => {
-                                const y = height - paddingBottom - ratio * chartHeight;
-                                const labelVal = ratio * maxHourlySales;
+                              {scale.ticks.map((tick) => {
+                                const y = paddingTop + chartHeight - (tick / scale.max) * chartHeight;
                                 return (
-                                  <g key={idx}>
-                                    <line 
-                                      x1={paddingLeft} 
-                                      y1={y} 
-                                      x2={width - paddingRight} 
-                                      y2={y} 
-                                      stroke="#e2e8f0" 
-                                      strokeDasharray="2 2" 
-                                      className="dark:stroke-slate-800/80"
+                                  <g key={tick}>
+                                    <line
+                                      x1={paddingLeft}
+                                      y1={y}
+                                      x2={width - paddingRight}
+                                      y2={y}
+                                      stroke="currentColor"
+                                      strokeDasharray={tick === 0 ? undefined : '3 3'}
+                                      className="text-gray-200 dark:text-slate-800"
                                     />
-                                    <text 
-                                      x={paddingLeft - 6} 
-                                      y={y + 3} 
-                                      textAnchor="end" 
-                                      className="text-[8px] font-bold fill-gray-400 dark:fill-slate-500"
+                                    <text
+                                      x={paddingLeft - 6}
+                                      y={y + 3.5}
+                                      textAnchor="end"
+                                      className="text-[10px] font-bold fill-gray-400 dark:fill-slate-500"
                                     >
-                                      ₹{labelVal >= 1000 ? `${(labelVal / 1000).toFixed(0)}k` : labelVal.toFixed(0)}
+                                      {formatCompactInr(tick)}
                                     </text>
                                   </g>
                                 );
                               })}
 
-                              {points.map((p) => {
+                              {avgActiveHour > 0 && hourlyList.length > 1 && (
+                                <line
+                                  x1={paddingLeft}
+                                  y1={avgLineY}
+                                  x2={width - paddingRight}
+                                  y2={avgLineY}
+                                  stroke="#10b981"
+                                  strokeDasharray="4 4"
+                                  strokeWidth="1.2"
+                                  opacity="0.75"
+                                />
+                              )}
+
+                              {points.map((p, idx) => {
                                 const isHovered = hoveredHour === p.hour;
+                                const isPeak = peakHourObj && p.hour === peakHourObj.hour;
+                                const showXLabel = fullSpan.length <= 8 || idx % Math.ceil(fullSpan.length / 6) === 0 || idx === fullSpan.length - 1;
                                 return (
-                                  <g key={p.hour}>
-                                    <rect 
-                                      x={p.x} 
-                                      y={p.y} 
-                                      width={barWidth} 
-                                      height={Math.max(p.barHeight, 2)} 
-                                      rx={Math.min(barWidth / 2, 3)}
-                                      fill={isHovered ? '#ea580c' : 'url(#hourGrad)'}
-                                      className="transition-all duration-200 cursor-pointer origin-bottom"
-                                      onMouseEnter={() => setHoveredHour(p.hour)}
-                                      onMouseLeave={() => setHoveredHour(null)}
-                                    />
-                                    <rect 
-                                      x={p.x - 2} 
-                                      y={paddingTop} 
-                                      width={barWidth + 4} 
-                                      height={chartHeight} 
-                                      fill="transparent" 
-                                      className="cursor-pointer"
-                                      onMouseEnter={() => setHoveredHour(p.hour)}
-                                      onMouseLeave={() => setHoveredHour(null)}
-                                    />
+                                  <g
+                                    key={p.hour}
+                                    className="cursor-pointer"
+                                    onMouseEnter={() => setHoveredHour(p.hour)}
+                                    onMouseLeave={() => setHoveredHour(null)}
+                                  >
+                                    <rect x={paddingLeft + idx * slotW} y={paddingTop} width={slotW} height={chartHeight + paddingBottom} fill="transparent" />
+                                    {p.barHeight > 0 && (
+                                      <rect
+                                        x={p.cx - barWidth / 2}
+                                        y={p.y}
+                                        width={barWidth}
+                                        height={p.barHeight}
+                                        rx={Math.min(barWidth / 3, 4)}
+                                        fill={isHovered ? '#c2410c' : isPeak ? '#ea580c' : 'url(#hourGrad)'}
+                                        className="transition-colors duration-150"
+                                      />
+                                    )}
+                                    {showXLabel && (
+                                      <text
+                                        x={p.cx}
+                                        y={height - 10}
+                                        textAnchor="middle"
+                                        className={`text-[9.5px] font-bold ${isHovered ? 'fill-orange-600 dark:fill-orange-400' : 'fill-gray-400 dark:fill-slate-500'}`}
+                                      >
+                                        {p.hour.split(' - ')[0]}
+                                      </text>
+                                    )}
                                   </g>
                                 );
                               })}
-
-                              {points.filter((_, idx) => idx % Math.max(1, Math.floor(points.length / 4)) === 0).map((p) => (
-                                <text 
-                                  key={p.hour}
-                                  x={p.x + barWidth / 2} 
-                                  y={height - 10} 
-                                  textAnchor="middle" 
-                                  className="text-[8px] font-bold fill-gray-400 dark:fill-slate-500"
-                                >
-                                  {p.hour.split(' - ')[0]}
-                                </text>
-                              ))}
                             </svg>
 
                             {activeHour && (
-                              <div className="bg-orange-50/40 border border-orange-100 dark:bg-slate-900/40 dark:border-slate-800 rounded-2xl px-4 py-2.5 text-center flex flex-col gap-0.5 w-full">
-                                <span className="text-[9px] font-bold text-gray-400 dark:text-slate-500 uppercase tracking-wider">
-                                  Selected Hour: {activeHour.hour}
+                              <div className="bg-orange-50/60 border border-orange-100 dark:bg-slate-900/60 dark:border-slate-800 rounded-2xl px-4 py-3 text-center flex flex-col gap-0.5 w-full">
+                                <span className="text-[10px] font-black text-gray-500 dark:text-slate-400 uppercase tracking-wider">
+                                  {hoveredHour ? 'Hovered Hour' : 'Peak Hour'}: {activeHour.hour}
                                 </span>
-                                <span className="text-sm font-black text-gray-800 dark:text-slate-100 mt-0.5">
-                                  ₹{activeHour.sales.toFixed(2)}
+                                <span className="text-base font-black text-gray-900 dark:text-slate-100">
+                                  {formatInrExact(activeHour.sales)}
                                 </span>
-                                <span className="text-[10px] font-bold text-orange-600 dark:text-orange-400">
-                                  {activeHour.orders} bill(s) generated
+                                <span className="text-[11px] font-bold text-orange-600 dark:text-orange-400">
+                                  {activeHour.orders} bill(s) · {totalDaySales > 0 ? ((activeHour.sales / totalDaySales) * 100).toFixed(1) : '0.0'}% share
                                 </span>
                               </div>
                             )}
@@ -1483,11 +1537,12 @@ export default function Reports() {
                       </div>
                     </div>
 
-                    <div className="bg-gray-50/30 dark:bg-slate-900/10 border border-gray-100 dark:border-slate-800 rounded-3xl p-6 flex flex-col items-center justify-center gap-6">
-                      <h3 className="text-xs font-black uppercase text-gray-400 dark:text-slate-500 tracking-wider">Revenue Distribution</h3>
-                      
+                    <div className="bg-gray-50/30 dark:bg-slate-900/20 border border-gray-100 dark:border-slate-800 rounded-3xl p-6 flex flex-col items-center justify-center gap-5">
+                      <h3 className="text-xs font-black uppercase text-gray-500 dark:text-slate-400 tracking-wider">Revenue Distribution</h3>
+
                       <div className="relative w-48 h-48">
-                        <svg viewBox="0 0 100 100" className="w-full h-full -rotate-90">
+                        <svg viewBox="0 0 100 100" className="w-full h-full -rotate-90" role="img" aria-label="Category Revenue Donut Chart">
+                          <circle cx="50" cy="50" r={radius} fill="transparent" stroke="currentColor" strokeWidth={strokeWidth} className="text-gray-200 dark:text-slate-800" />
                           {donutSlices.map((slice: any) => {
                             const isHovered = hoveredCategory === slice.name;
                             return (
@@ -1498,12 +1553,11 @@ export default function Reports() {
                                 r={radius}
                                 fill="transparent"
                                 stroke={slice.color}
-                                strokeWidth={isHovered ? strokeWidth + 2 : strokeWidth}
-                                strokeDasharray={`${slice.dash} ${circumference - slice.dash}`}
+                                strokeWidth={isHovered ? strokeWidth + 3 : strokeWidth}
+                                strokeDasharray={`${Math.max(0, slice.dash - (donutSlices.length > 1 ? 0.6 : 0))} ${circumference}`}
                                 strokeDashoffset={slice.offset}
-                                strokeLinecap={slice.pct > 2 ? 'round' : 'butt'}
-                                className="transition-all duration-300 origin-center"
-                                style={{ transform: isHovered ? 'scale(1.03)' : 'scale(1)' }}
+                                strokeLinecap="butt"
+                                className="transition-all duration-200 cursor-pointer"
                                 onMouseEnter={() => setHoveredCategory(slice.name)}
                                 onMouseLeave={() => setHoveredCategory(null)}
                               />
@@ -1511,42 +1565,36 @@ export default function Reports() {
                           })}
                         </svg>
 
-                        {activeCat && (
-                          <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none p-4">
-                            <span className="text-[10px] font-bold text-gray-400 dark:text-slate-500 uppercase tracking-wider truncate max-w-[120px]">
-                              {activeCat.name}
-                            </span>
-                            <span className="text-lg font-black text-gray-800 dark:text-slate-100 mt-0.5">
-                              ₹{activeCat.revenue.toFixed(0)}
-                            </span>
-                            <span className="text-[10px] font-black text-purple-600 dark:text-purple-400">
-                              {activeCat.pct.toFixed(1)}% share
-                            </span>
-                          </div>
-                        )}
+                        <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none p-4">
+                          <span className="text-[10px] font-bold text-gray-400 dark:text-slate-500 uppercase tracking-wider truncate max-w-[115px]">
+                            {hoveredCategory && activeCat ? activeCat.name : 'Total'}
+                          </span>
+                          <span className="text-base font-black text-gray-900 dark:text-slate-100 mt-0.5">
+                            {formatCompactInr(hoveredCategory && activeCat ? activeCat.revenue : totalCategoryRevenue)}
+                          </span>
+                          <span className="text-[10px] font-black text-purple-600 dark:text-purple-400">
+                            {hoveredCategory && activeCat ? `${activeCat.pct.toFixed(1)}% share` : `${donutSlices.length} categories`}
+                          </span>
+                        </div>
                       </div>
 
-                      <div className="flex flex-wrap gap-2 justify-center mt-2 max-h-32 overflow-y-auto pr-1">
-                        {donutSlices.slice(0, 6).map((slice: any) => (
-                          <div 
-                            key={slice.name} 
+                      <div className="flex flex-wrap gap-1.5 justify-center max-h-40 overflow-y-auto pr-1 w-full">
+                        {donutSlices.map((slice: any) => (
+                          <div
+                            key={slice.name}
                             className={`flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[10px] font-bold transition-all cursor-pointer ${
-                              hoveredCategory === slice.name 
-                                ? 'bg-white border-purple-200 text-purple-700 dark:bg-slate-800 dark:border-purple-900 dark:text-purple-400 shadow-sm'
-                                : 'bg-transparent border-transparent text-gray-500 dark:text-slate-400 hover:text-gray-700'
+                              hoveredCategory === slice.name
+                                ? 'bg-white border-purple-300 text-purple-700 dark:bg-slate-800 dark:border-purple-700 dark:text-purple-300 shadow-sm'
+                                : 'bg-transparent border-transparent text-gray-600 dark:text-slate-400 hover:bg-white/60 dark:hover:bg-slate-800/40'
                             }`}
                             onMouseEnter={() => setHoveredCategory(slice.name)}
                             onMouseLeave={() => setHoveredCategory(null)}
                           >
-                            <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: slice.color }} />
-                            <span className="truncate max-w-[80px]">{slice.name}</span>
+                            <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: slice.color }} />
+                            <span className="truncate max-w-[95px]">{slice.name}</span>
+                            <span className="text-gray-400 dark:text-slate-500">{slice.pct.toFixed(0)}%</span>
                           </div>
                         ))}
-                        {donutSlices.length > 6 && (
-                          <div className="text-[9px] font-bold text-gray-400 dark:text-slate-500 flex items-center justify-center">
-                            +{donutSlices.length - 6} more categories
-                          </div>
-                        )}
                       </div>
                     </div>
                   </div>

@@ -482,7 +482,7 @@ export class HybridTable<T extends BaseDBRecord> {
 
     if (this.onlineOnly) {
       if (!supabase || !navigator.onLine) {
-        throw new Error("Internet disconnect hai ya server unavailable hai.");
+        throw new Error("Internet connection lost or server is unavailable.");
       }
       const userId = getUserId();
       if (!userId) {
@@ -550,7 +550,7 @@ export class HybridTable<T extends BaseDBRecord> {
           await this.dexieTable.delete(id);
         }
         notifyGlobalChange(this.tableName);
-        throw new Error("Internet disconnect hai ya server unavailable hai.");
+        throw new Error("Internet connection lost or server is unavailable.");
       }
       const userId = getUserId();
       if (!userId) {
@@ -606,7 +606,7 @@ export class HybridTable<T extends BaseDBRecord> {
 
   async delete(id: string | number): Promise<void> {
     if (!supabase || !navigator.onLine) {
-      throw new Error("Internet disconnect hai ya server unavailable hai.");
+      throw new Error("Internet connection lost or server is unavailable.");
     }
     const userId = getUserId();
     if (!userId) {
@@ -657,7 +657,7 @@ export class HybridTable<T extends BaseDBRecord> {
     }
 
     if (!supabase || !navigator.onLine) {
-      throw new Error("Internet disconnect hai ya server unavailable hai.");
+      throw new Error("Internet connection lost or server is unavailable.");
     }
     const userId = getUserId();
     if (!userId) {

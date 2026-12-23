@@ -332,7 +332,7 @@ export default function QuickBilling() {
 
   const handleAddItem = (menuItem: any) => {
     if (isOutOfStock(menuItem)) {
-      showToast(`${menuItem.name} out of stock hai!`, 'error');
+      showToast(`${menuItem.name} is out of stock!`, 'error');
       return;
     }
     const existing = cart.find(item => item.menuItem.id === menuItem.id);
@@ -431,7 +431,7 @@ export default function QuickBilling() {
       }
 
       if (!printerConnected) {
-        showToast('⚠️ Printer connect nahi hai! KOT print karne ke liye kripya pehle printer connect karein.', 'error');
+        showToast('Printer is not connected! Please connect a printer before printing a KOT.', 'error');
         return;
       }
 
@@ -483,11 +483,11 @@ export default function QuickBilling() {
           printedQuantity: o.quantity
         })));
       } else {
-        showToast('⚠️ KOT print nahi ho saka. Kripya printer check karein.', 'error');
+        showToast('Could not print KOT. Please check your printer connection.', 'error');
       }
     } catch (error: any) {
       console.error('KOT Print Error:', error);
-      showToast(error?.message || '⚠️ Printer error! KOT print nahi ho saka.', 'error');
+      showToast(error?.message || 'Printer error! Could not print KOT.', 'error');
     } finally {
       isPrintingRef.current = false;
       setIsPrinting(false);
@@ -509,7 +509,7 @@ export default function QuickBilling() {
 
     isSettleInProgressRef.current = true;
     if (paymentMethod === 'Credit' && (!customerName.trim() || !customerPhone.trim())) {
-      showToast('Customer name and phone number are required for Credit (Udhar) bills!', 'error');
+      showToast('Customer name and phone number are required for Credit bills!', 'error');
       setShowCustomer(true);
       isSettleInProgressRef.current = false;
       return;
@@ -632,7 +632,7 @@ export default function QuickBilling() {
 
   const handleItemClick = (item: DBMenuItem) => {
     if (isMenuItemFullyOutOfStock(item)) {
-      showToast(`${item.name} out of stock hai!`, 'error');
+      showToast(`${item.name} is out of stock!`, 'error');
       return;
     }
     if (item.variants && item.variants.length > 0) {

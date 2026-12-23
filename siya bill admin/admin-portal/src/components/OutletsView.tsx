@@ -80,7 +80,7 @@ export function OutletsView({
                 <tr>
                   <td colSpan={5} className="py-12 text-center text-slate-500 font-bold">
                     <span className="block text-sm mb-1.5">No matching outlets found! 🔍</span>
-                    Spelling check karein ya search query badalke try karein.
+                    Please check the spelling or try a different search term.
                   </td>
                 </tr>
               ) : (

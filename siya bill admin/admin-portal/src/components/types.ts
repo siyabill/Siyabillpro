@@ -139,6 +139,7 @@ export interface AdminBill {
   app_user_id: string;
   total: string | number;
   timestamp: string | number;
+  data?: { status?: string } | null;
 }
 
 export interface PaymentRequest {

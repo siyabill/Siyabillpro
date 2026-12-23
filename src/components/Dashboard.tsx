@@ -355,16 +355,16 @@ export default function Dashboard() {
                    editingPaymentBill.billNumber,
                    customNote
                 );
-                showToast(`Payment of ₹${paidAmount.toFixed(2)} recorded in Khata! ✅`);
+                showToast(`Payment of ₹${paidAmount.toFixed(2)} recorded in Credit Ledger!`);
             }
          } else if (newCreditAmount > oldCreditAmount) {
             // Credit increased
             const extraCredit = newCreditAmount - oldCreditAmount;
             if (phone) {
                await recordCustomerCredit(name || 'Unknown Customer', phone, extraCredit, editingPaymentBill.id, editingPaymentBill.billNumber);
-               showToast('Bill updated and Khata Book credit entry synced! ✅');
+               showToast('Bill updated and Credit Ledger entry synced!');
             } else {
-               showToast('Bill updated but Khata Book could not be synced due to missing phone number.', 'info');
+               showToast('Bill updated, but Credit Ledger could not sync without a phone number.', 'info');
             }
          }
       } else if (newCreditAmount > 0 && (editingPaymentBill.customerPhone !== phone || editingPaymentBill.customerName !== name)) {
@@ -381,7 +381,7 @@ export default function Dashboard() {
          }
          if (phone) {
             await recordCustomerCredit(name || 'Unknown Customer', phone, newCreditAmount, editingPaymentBill.id, editingPaymentBill.billNumber);
-            showToast('Customer details and Khata Book sync updated! ✅');
+            showToast('Customer details and Credit Ledger updated!');
          }
       } else {
         showToast('Payment method updated successfully! ✅');
@@ -761,7 +761,7 @@ export default function Dashboard() {
                 <option value="UPI">UPI</option>
                 <option value="Card">Card</option>
                 <option value="Split">Split</option>
-                <option value="Credit">Credit (Udhar)</option>
+                <option value="Credit">Customer Credit</option>
                 <option value="Unpaid">Unpaid</option>
               </select>
             </div>
@@ -1030,7 +1030,7 @@ export default function Dashboard() {
                   <option value="Cash">Cash</option>
                   <option value="UPI">UPI</option>
                   <option value="Card">Card</option>
-                  <option value="Credit">Credit (Udhar)</option>
+                  <option value="Credit">Customer Credit</option>
                   <option value="Unpaid">Unpaid</option>
                   <option value="Split">Split Payment</option>
                 </select>

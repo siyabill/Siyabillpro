@@ -101,7 +101,7 @@ export function LicensesView({
 
             {/* WhatsApp Quick Direct Share */}
             <a
-              href={`https://api.whatsapp.com/send?text=${encodeURIComponent(`Pranam! Aapka Siya Bill POS Premium subscription plan activate kar diya gaya hai. \n\n🔑 License Key: ${generatedKey}\n\nApp me paste karke full access chalu karein.`)}`}
+              href={`https://api.whatsapp.com/send?text=${encodeURIComponent(`Hello! Your Siya Bill POS Premium subscription has been activated.\n\nLicense Key: ${generatedKey}\n\nPaste this key in the app to unlock full access.`)}`}
               target="_blank"
               rel="noopener noreferrer"
               className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-black rounded-xl uppercase tracking-wider flex items-center justify-center gap-2 transition-all active:scale-95 shadow-md shadow-emerald-700/10 mt-1"
