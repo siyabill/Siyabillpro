@@ -105,3 +105,46 @@ export interface AdminBill {
   total: string | number;
   timestamp: string | number;
 }
+
+export interface PaymentRequest {
+  id: string;
+  app_user_id: string;
+  restaurant_code: string;
+  restaurant_name: string | null;
+  plan_id: string;
+  plan_name: string;
+  amount: number | string;
+  utr: string;
+  status: 'pending' | 'approved' | 'rejected' | string;
+  license_key: string | null;
+  admin_notes: string | null;
+  created_at: string;
+  processed_at: string | null;
+  processed_by: string | null;
+}
+
+export interface AccountRequest {
+  id: string;
+  app_user_id: string;
+  restaurant_name: string | null;
+  email: string | null;
+  request_type: 'reset' | 'delete' | string;
+  reason: string | null;
+  status: 'pending' | 'executed' | 'rejected' | 'cancelled' | string;
+  requested_at: string;
+  expires_at: string;
+  processed_at: string | null;
+  processed_by: string | null;
+}
+
+export interface DbStorageStats {
+  bill_count: number;
+  total_bill_bytes: number;
+  avg_bill_bytes: number;
+  summary_days: number;
+  db_size_bytes?: number;
+  db_size_pretty?: string;
+  bills_table_pretty?: string;
+  free_tier_limit_bytes?: number;
+  all_bills_count?: number;
+}

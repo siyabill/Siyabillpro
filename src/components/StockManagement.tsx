@@ -4,8 +4,6 @@ import { db, DBStockItem, DBStockTransaction, triggerPull } from '../db';
 import { Plus, Trash2, Edit2, AlertTriangle, Package, CalendarDays, ShoppingCart, MinusCircle, X, Download, FileText } from 'lucide-react';
 import { useToast } from './Toast';
 import ConfirmModal from './ConfirmModal';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
 
 const formatDateToInput = (date: Date) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -259,13 +257,17 @@ export default function StockManagement() {
     }
   };
 
-  const handleExportStockInventoryPDF = () => {
+  const handleExportStockInventoryPDF = async () => {
     if (!stockItems || stockItems.length === 0) {
       showToast('There are no stock items to export.', 'error');
       return;
     }
 
     try {
+      const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
+        import('jspdf'),
+        import('jspdf-autotable')
+      ]);
       const doc = new jsPDF('portrait');
       doc.setTextColor(249, 115, 22); // orange accent
       doc.setFontSize(18);
@@ -313,13 +315,17 @@ export default function StockManagement() {
     }
   };
 
-  const handleExportDailyReportPDF = () => {
+  const handleExportDailyReportPDF = async () => {
     if (filteredTransactions.length === 0) {
       showToast(`No transaction records found for ${reportDate}.`, 'error');
       return;
     }
 
     try {
+      const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
+        import('jspdf'),
+        import('jspdf-autotable')
+      ]);
       const doc = new jsPDF('portrait');
 
       // Page Title

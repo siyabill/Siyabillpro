@@ -2,8 +2,6 @@ import { useState, useMemo, useEffect, useCallback } from 'react';
 import { useLiveQuery, db, cancelBill } from '../db';
 import { useToast } from './Toast';
 import { ThermalPrinter } from '../printer';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
 import { 
   Calendar, 
   TrendingUp, 
@@ -485,8 +483,12 @@ export default function Reports() {
     downloadBlob(csvContent, 'Profit_Loss_Report');
   };
 
-  const downloadPDF = () => {
+  const downloadPDF = async () => {
     try {
+      const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
+        import('jspdf'),
+        import('jspdf-autotable')
+      ]);
       const doc = new jsPDF('landscape');
       doc.setTextColor(74, 4, 78);
       doc.setFontSize(18);

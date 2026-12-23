@@ -9,14 +9,8 @@ import { useToast } from './Toast';
 import { calculateBillTotals, roundCurrency } from '../utils/billingMath';
 
 // @ts-ignore
-import html2pdf from 'html2pdf.js';
-// @ts-ignore
 import QRCode from 'qrcode';
 import { escapeHtml } from '../utils/escapeHtml';
-
-if (typeof window !== 'undefined') {
-  (window as any).html2pdf = html2pdf;
-}
 
 // Helper to safely extract item name & price from different data shapes
 const getItemName = (item: OrderItem): string => {
@@ -509,8 +503,16 @@ export default function Dashboard() {
   };
 
   const handleDownloadBillPDF = async (bill: DBBill) => {
-    if (!(window as any).html2pdf) {
-      showToast("PDF library is loading. Please try again in a few seconds.", "info");
+    let html2pdf: any;
+    try {
+      const mod: any = await import('html2pdf.js');
+      html2pdf = mod?.default || mod;
+      if (typeof html2pdf !== 'function') {
+        throw new Error('PDF renderer unavailable');
+      }
+    } catch (err) {
+      console.error("Failed to load PDF library:", err);
+      showToast("Failed to load PDF generator. Please try again.", "error");
       return;
     }
 
@@ -629,7 +631,7 @@ export default function Dashboard() {
       html2canvas:  { scale: 3, useCORS: true, logging: false },
       jsPDF:        { unit: 'mm', format: [80, 200], orientation: 'portrait' }
     };
-    (window as any).html2pdf().set(opt).from(element).save();
+    html2pdf().set(opt).from(element).save();
   };
 
   const handleNumpad = (val: string) => {

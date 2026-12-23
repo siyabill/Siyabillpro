@@ -293,6 +293,52 @@ export function useAppSetup() {
     }
   }, [user?.id]);
 
+  // --- Live presence heartbeat (powers Admin Portal live network count) ---
+  useEffect(() => {
+    const userId = user?.id;
+    if (!userId || !isOnline || !supabase) return;
+
+    const PING_INTERVAL_MS = 2 * 60 * 1000;
+    let lastPingMs = 0;
+    let cancelled = false;
+
+    const sendPresencePing = async (force = false) => {
+      if (cancelled || !supabase || !navigator.onLine) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (!force && now - lastPingMs < PING_INTERVAL_MS) return;
+      lastPingMs = now;
+      try {
+        await supabase
+          .from('presence_pings')
+          .upsert(
+            { app_user_id: userId, updated_at: new Date(now).toISOString() },
+            { onConflict: 'app_user_id' }
+          );
+      } catch (_) {
+        // Presence telemetry must never interrupt billing
+      }
+    };
+
+    void sendPresencePing(true);
+    const interval = setInterval(() => {
+      void sendPresencePing(true);
+    }, PING_INTERVAL_MS);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void sendPresencePing(false);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [user?.id, isOnline]);
+
   // --- Printer toast helper ---
   const showPrinterToast = (type: PrinterToastType, message: string) => {
     if (printerToastTimerRef.current) clearTimeout(printerToastTimerRef.current);

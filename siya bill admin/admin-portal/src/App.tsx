@@ -4,16 +4,21 @@ import {
   Building2, Sparkles,
   LayoutDashboard, Menu, X,
   MessageSquare, Activity, BarChart3, Database,
-  RefreshCw
+  RefreshCw, Inbox
 } from 'lucide-react';
 import { supabase } from './supabase';
 import { User } from '@supabase/supabase-js';
-import { generateSignature, ConfirmConfig, Outlet, License, SupportTicket, SubscriptionPlan, BlockedUser, BackupRecord, AdminBill } from './components/types';
+import {
+  generateSignature, ConfirmConfig, Outlet, License, SupportTicket,
+  SubscriptionPlan, BlockedUser, BackupRecord, AdminBill,
+  PaymentRequest, AccountRequest, DbStorageStats
+} from './components/types';
 import { DashboardView } from './components/DashboardView';
 import { OutletsView } from './components/OutletsView';
 import { LicensesView } from './components/LicensesView';
 import { PricingView } from './components/PricingView';
 import { TicketsView } from './components/TicketsView';
+import { RequestsView } from './components/RequestsView';
 import { AuditsView } from './components/AuditsView';
 import { AnalyticsView } from './components/AnalyticsView';
 import { BlockedView } from './components/BlockedView';
@@ -250,6 +255,22 @@ export default function App() {
   const [backupRecords, setBackupRecords] = useState<BackupRecord[]>([]);
   const [backupsLoading, setBackupsLoading] = useState(false);
 
+  // 6. Payment & Account Requests
+  const [paymentRequests, setPaymentRequests] = useState<PaymentRequest[]>([]);
+  const [accountRequests, setAccountRequests] = useState<AccountRequest[]>([]);
+  const [requestsLoading, setRequestsLoading] = useState(false);
+  const [requestsErrorMsg, setRequestsErrorMsg] = useState('');
+  const [processingRequestId, setProcessingRequestId] = useState<string | null>(null);
+
+  // 7. DB Storage Stats (500 MB Free-Tier Meter)
+  const [storageStats, setStorageStats] = useState<DbStorageStats | null>(null);
+  const [storageStatsLoading, setStorageStatsLoading] = useState(false);
+  const [storageStatsErrorMsg, setStorageStatsErrorMsg] = useState('');
+
+  const pendingRequestsCount =
+    paymentRequests.filter(r => r.status === 'pending').length +
+    accountRequests.filter(r => r.status === 'pending').length;
+
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
     setToast({ show: true, message, type });
     setTimeout(() => setToast(prev => ({ ...prev, show: false })), 4000);
@@ -476,6 +497,146 @@ export default function App() {
       console.error('Failed to fetch blocked users:', err);
     } finally {
       setBlockedUsersLoading(false);
+    }
+
+    // 7. Fetch Payment & Account Requests
+    await fetchRequestsData();
+
+    // 8. Fetch DB Storage Stats
+    await fetchStorageStats();
+  };
+
+  const fetchRequestsData = async () => {
+    if (!supabase) return;
+    setRequestsLoading(true);
+    setRequestsErrorMsg('');
+    try {
+      const [payRes, accRes] = await Promise.all([
+        supabase.from('payment_requests').select('*').order('created_at', { ascending: false }),
+        supabase.from('account_requests').select('*').order('requested_at', { ascending: false })
+      ]);
+      if (payRes.error) throw payRes.error;
+      if (accRes.error) throw accRes.error;
+      setPaymentRequests((payRes.data || []) as PaymentRequest[]);
+      setAccountRequests((accRes.data || []) as AccountRequest[]);
+    } catch (err: any) {
+      setRequestsErrorMsg(formatSafeError(err, 'Failed to fetch pending requests.'));
+    } finally {
+      setRequestsLoading(false);
+    }
+  };
+
+  const fetchStorageStats = async () => {
+    if (!supabase) return;
+    setStorageStatsLoading(true);
+    setStorageStatsErrorMsg('');
+    try {
+      const { data, error } = await supabase.rpc('get_bill_storage_stats');
+      if (error) throw error;
+      setStorageStats((data || null) as DbStorageStats | null);
+    } catch (err: any) {
+      setStorageStatsErrorMsg(formatSafeError(err, 'Failed to load database storage stats.'));
+    } finally {
+      setStorageStatsLoading(false);
+    }
+  };
+
+  const resolvePaymentPlan = (req: PaymentRequest): { planCode: 'M01' | 'M06' | 'Y01' | 'LIF'; durationDays: number; planLabel: string } => {
+    const matchedPlan = dbPlans.find(p => p.id === req.plan_id);
+    const idOrName = `${req.plan_id || ''} ${matchedPlan?.name || ''} ${req.plan_name || ''}`.toLowerCase();
+    const rawDays = matchedPlan ? Math.max(1, Math.round(Number(matchedPlan.duration_days) || 0)) : 0;
+
+    if (rawDays >= 3650 || idOrName.includes('life') || idOrName.includes('permanent') || req.plan_id === 'lifetime') {
+      return { planCode: 'LIF', durationDays: 36500, planLabel: matchedPlan?.name || req.plan_name || 'Lifetime' };
+    }
+    if (rawDays >= 360 || (idOrName.includes('year') && !idOrName.includes('half')) || req.plan_id === 'yearly') {
+      return { planCode: 'Y01', durationDays: Math.min(rawDays || 365, 3650), planLabel: matchedPlan?.name || req.plan_name || 'Yearly' };
+    }
+    if (rawDays >= 150 || idOrName.includes('half') || idOrName.includes('6 month') || req.plan_id === 'half-yearly') {
+      return { planCode: 'M06', durationDays: Math.min(rawDays || 180, 3650), planLabel: matchedPlan?.name || req.plan_name || 'Half-Yearly' };
+    }
+    return { planCode: 'M01', durationDays: Math.min(rawDays || 30, 3650), planLabel: matchedPlan?.name || req.plan_name || 'Monthly' };
+  };
+
+  const handleProcessPaymentRequest = async (
+    req: PaymentRequest,
+    action: 'approve' | 'reject',
+    adminNotes: string
+  ): Promise<boolean> => {
+    if (!supabase) return false;
+    setProcessingRequestId(req.id);
+    try {
+      const notes = adminNotes.trim() || null;
+
+      if (action === 'reject') {
+        const { error } = await supabase.rpc('admin_process_payment_request', {
+          p_request_id: req.id,
+          p_action: 'reject',
+          p_license_key: '',
+          p_duration_days: 0,
+          p_admin_notes: notes
+        });
+        if (error) throw error;
+        showToast('Payment request rejected.', 'success');
+      } else {
+        const cleanCode = (req.restaurant_code || '').trim().toUpperCase();
+        if (!cleanCode) {
+          throw new SafeUserError('Restaurant code is missing on this payment request.');
+        }
+        const { planCode, durationDays } = resolvePaymentPlan(req);
+        const safeDuration = Math.min(Math.max(1, durationDays), 36500);
+        const expiryTimestamp = Date.now() + safeDuration * 24 * 60 * 60 * 1000;
+        const signature = await generateSignature(planCode, expiryTimestamp, cleanCode);
+        const fullKey = `RESPOS-${planCode}-${expiryTimestamp}-${signature}`;
+
+        const { error } = await supabase.rpc('admin_process_payment_request', {
+          p_request_id: req.id,
+          p_action: 'approve',
+          p_license_key: fullKey,
+          p_duration_days: safeDuration,
+          p_admin_notes: notes
+        });
+        if (error) throw error;
+        showToast(`Payment approved & ${planCode} key activated for ${cleanCode}!`, 'success');
+      }
+
+      await fetchAdminData();
+      return true;
+    } catch (err: any) {
+      console.error('Process payment request failed:', err);
+      showToast(formatSafeError(err, 'Failed to process payment request.'), 'error');
+      return false;
+    } finally {
+      setProcessingRequestId(null);
+    }
+  };
+
+  const handleProcessAccountRequest = async (
+    req: AccountRequest,
+    action: 'approve' | 'reject'
+  ): Promise<boolean> => {
+    if (!supabase) return false;
+    setProcessingRequestId(req.id);
+    try {
+      const { error } = await supabase.rpc('admin_process_account_request', {
+        p_request_id: req.id,
+        p_action: action
+      });
+      if (error) throw error;
+      showToast(
+        action === 'approve'
+          ? `Account ${req.request_type} request executed.`
+          : 'Account request rejected.',
+        'success'
+      );
+      await fetchAdminData();
+      return true;
+    } catch (err: any) {
+      console.error('Process account request failed:', err);
+      showToast(formatSafeError(err, 'Failed to process account request.'), 'error');
+      return false;
+    } finally {
+      setProcessingRequestId(null);
     }
   };
 
@@ -1459,6 +1620,25 @@ export default function App() {
             </button>
 
             <button
+              onClick={() => { setActiveTab('requests'); setIsMobileMenuOpen(false); }}
+              className={`w-full px-3.5 py-2.5 rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-between transition-all ${
+                activeTab === 'requests'
+                  ? 'bg-slate-800/40 border border-amber-500/30 text-amber-400 shadow-inner'
+                  : 'border border-transparent text-slate-400 hover:bg-slate-900/40 hover:text-slate-200'
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <Inbox size={15} />
+                Requests
+              </span>
+              {pendingRequestsCount > 0 && (
+                <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[9px] font-black">
+                  {pendingRequestsCount}
+                </span>
+              )}
+            </button>
+
+            <button
               onClick={() => { setActiveTab('tickets'); setIsMobileMenuOpen(false); }}
               className={`w-full px-3.5 py-2.5 rounded-xl font-black text-xs uppercase tracking-wider flex items-center gap-2.5 transition-all ${
                 activeTab === 'tickets'
@@ -1620,6 +1800,25 @@ export default function App() {
                 </button>
 
                 <button
+                  onClick={() => { setActiveTab('requests'); setIsMobileMenuOpen(false); }}
+                  className={`w-full px-3.5 py-2.5 rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-between transition-all ${
+                    activeTab === 'requests'
+                      ? 'bg-slate-800/40 border border-amber-500/30 text-amber-400'
+                      : 'border border-transparent text-slate-400 hover:bg-slate-900/40'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Inbox size={15} />
+                    Requests
+                  </span>
+                  {pendingRequestsCount > 0 && (
+                    <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[9px] font-black">
+                      {pendingRequestsCount}
+                    </span>
+                  )}
+                </button>
+
+                <button
                   onClick={() => { setActiveTab('tickets'); setIsMobileMenuOpen(false); }}
                   className={`w-full px-3.5 py-2.5 rounded-xl font-black text-xs uppercase tracking-wider flex items-center gap-2.5 transition-all ${
                     activeTab === 'tickets'
@@ -1724,6 +1923,7 @@ export default function App() {
               {activeTab === 'outlets' && 'Outlets Directory'}
               {activeTab === 'licenses' && 'License Cryptographic Engine'}
               {activeTab === 'pricing' && 'Custom Plans Manager'}
+              {activeTab === 'requests' && 'Approvals & Account Requests'}
               {activeTab === 'tickets' && 'Support Tickets Queue'}
               {activeTab === 'blocked' && 'Blocked Accounts Management'}
               {activeTab === 'audits' && 'Live Restaurant Activity'}
@@ -1738,6 +1938,7 @@ export default function App() {
               {activeTab === 'outlets' && 'Registered restaurant outlets list, live verification statuses, and fast plans upgrade.'}
               {activeTab === 'licenses' && 'Generate cryptographic yearly or permanent license activation keys and trace claimed audits.'}
               {activeTab === 'pricing' && 'Create, edit or delete premium subscriptions plans and synchronize with legacy POS clients.'}
+              {activeTab === 'requests' && 'Verify UPI payment UTR submissions to issue signed license keys and review destructive account reset/delete requests.'}
               {activeTab === 'tickets' && 'Review active helpdesk support queues, filter by status, and reply to client conversations.'}
               {activeTab === 'blocked' && 'Inspect rate limit abuse warnings, and unblock accounts blocked by protection rules.'}
               {activeTab === 'audits' && 'Monitor real-time transaction feeds across all active restaurants to determine live network health.'}
@@ -1762,6 +1963,10 @@ export default function App() {
               activeBroadcast={activeBroadcast}
               announcementInput={announcementInput}
               broadcastingLoading={broadcastingLoading}
+              storageStats={storageStats}
+              storageStatsLoading={storageStatsLoading}
+              storageStatsErrorMsg={storageStatsErrorMsg}
+              onRefreshStorage={fetchStorageStats}
               setActiveTab={setActiveTab}
               setAnnouncementInput={setAnnouncementInput}
               handleBroadcastAnnouncement={handleBroadcastAnnouncement}
@@ -1809,6 +2014,23 @@ export default function App() {
               handleTogglePlanActive={handleTogglePlanActive}
               handleDeletePlan={handleDeletePlan}
               setConfirmConfig={setConfirmConfig}
+            />
+          )}
+
+          {/* TAB 4.5: PAYMENT & ACCOUNT REQUESTS */}
+          {activeTab === 'requests' && (
+            <RequestsView
+              paymentRequests={paymentRequests}
+              accountRequests={accountRequests}
+              dbPlans={dbPlans}
+              requestsLoading={requestsLoading}
+              requestsErrorMsg={requestsErrorMsg}
+              processingRequestId={processingRequestId}
+              onRefresh={fetchRequestsData}
+              resolvePaymentPlan={resolvePaymentPlan}
+              handleProcessPaymentRequest={handleProcessPaymentRequest}
+              handleProcessAccountRequest={handleProcessAccountRequest}
+              copyKey={copyKey}
             />
           )}
 
