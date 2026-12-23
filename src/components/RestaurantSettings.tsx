@@ -201,6 +201,7 @@ export default function RestaurantSettings() {
 
   const [copied, setCopied] = useState(false);
   const [passwordData, setPasswordData] = useState({
+    currentPassword: '',
     newPassword: '',
     confirmPassword: ''
   });
@@ -449,6 +450,10 @@ export default function RestaurantSettings() {
 
   const handlePasswordChange = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!passwordData.currentPassword) {
+      showToast('Please enter your current password!', 'error');
+      return;
+    }
     if (!passwordData.newPassword || passwordData.newPassword.length < 8) {
       showToast('Password must be at least 8 characters!', 'error');
       return;
@@ -462,11 +467,12 @@ export default function RestaurantSettings() {
     try {
       if (!supabase) throw new Error('Database is not connected!');
       const { error } = await supabase.auth.updateUser({
+        current_password: passwordData.currentPassword,
         password: passwordData.newPassword
       });
       if (error) throw error;
       showToast('Password updated successfully!');
-      setPasswordData({ newPassword: '', confirmPassword: '' });
+      setPasswordData({ currentPassword: '', newPassword: '', confirmPassword: '' });
     } catch (err: any) {
       showToast('Error updating password: ' + err.message, 'error');
     } finally {
@@ -1339,11 +1345,27 @@ export default function RestaurantSettings() {
                     <Lock size={14} className="text-orange-600 dark:text-orange-400" /> Admin Security Credential Update
                   </h3>
                   
-                  <form onSubmit={handlePasswordChange} className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+                  <form onSubmit={handlePasswordChange} className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-xs font-bold text-gray-600 dark:text-slate-400 transition-colors">Current Password</label>
+                      <input 
+                        type="password" 
+                        required
+                        autoComplete="current-password"
+                        value={passwordData.currentPassword} 
+                        onChange={e => setPasswordData({...passwordData, currentPassword: e.target.value})} 
+                        className="px-4 py-2.5 rounded-xl border border-gray-200 dark:border-slate-700 focus:outline-none focus:border-orange-500 text-sm font-bold bg-white dark:bg-slate-800 text-gray-800 dark:text-slate-200 transition-colors" 
+                        placeholder="Enter current password" 
+                      />
+                    </div>
+
                     <div className="flex flex-col gap-1.5">
                       <label className="text-xs font-bold text-gray-600 dark:text-slate-400 transition-colors">New Administrative Password</label>
                       <input 
                         type="password" 
+                        required
+                        minLength={8}
+                        autoComplete="new-password"
                         value={passwordData.newPassword} 
                         onChange={e => setPasswordData({...passwordData, newPassword: e.target.value})} 
                         className="px-4 py-2.5 rounded-xl border border-gray-200 dark:border-slate-700 focus:outline-none focus:border-orange-500 text-sm font-bold bg-white dark:bg-slate-800 text-gray-800 dark:text-slate-200 transition-colors" 
@@ -1355,6 +1377,9 @@ export default function RestaurantSettings() {
                       <label className="text-xs font-bold text-gray-600 dark:text-slate-400 transition-colors">Re-verify Password</label>
                       <input 
                         type="password" 
+                        required
+                        minLength={8}
+                        autoComplete="new-password"
                         value={passwordData.confirmPassword} 
                         onChange={e => setPasswordData({...passwordData, confirmPassword: e.target.value})} 
                         className="px-4 py-2.5 rounded-xl border border-gray-200 dark:border-slate-700 focus:outline-none focus:border-orange-500 text-sm font-bold bg-white dark:bg-slate-800 text-gray-800 dark:text-slate-200 transition-colors" 
@@ -1362,7 +1387,7 @@ export default function RestaurantSettings() {
                       />
                     </div>
 
-                    <div className="sm:col-span-2 flex justify-end mt-1">
+                    <div className="sm:col-span-3 flex justify-end mt-1">
                       <button 
                         type="submit" 
                         disabled={passLoading}
