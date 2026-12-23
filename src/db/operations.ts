@@ -120,13 +120,49 @@ export const settleBillAtomic = async (
     throw new Error('Internet is disconnected or the server is unavailable. Cannot settle bill.');
   }
 
+  // Resolve multi-ingredient Recipe BOM rows if configured; fall back to single-item stockItemId binding
+  const menuIds = Array.from(
+    new Set((input.items || []).map(it => it?.menuItem?.id).filter((id): id is string => Boolean(id)))
+  );
+  const recipesByMenuId = new Map<string, Array<{ stock_item_id: string; qty_per_unit: number }>>();
+  if (menuIds.length > 0) {
+    try {
+      const { data: recipeRows, error: recipeErr } = await supabase
+        .from('menu_item_recipes')
+        .select('menu_item_id, stock_item_id, qty_per_unit')
+        .eq('app_user_id', userId)
+        .in('menu_item_id', menuIds);
+      if (!recipeErr && Array.isArray(recipeRows)) {
+        for (const r of recipeRows) {
+          const list = recipesByMenuId.get(String(r.menu_item_id)) || [];
+          list.push({ stock_item_id: String(r.stock_item_id), qty_per_unit: Number(r.qty_per_unit || 0) });
+          recipesByMenuId.set(String(r.menu_item_id), list);
+        }
+      }
+    } catch (_) {
+      // Never block billing if recipe table lookup fails transiently
+    }
+  }
+
   // Aggregate stock deductions by stockItemId for atomic, clean single-row updates per stock item
   const dedMap = new Map<string, number>();
   for (const item of input.items || []) {
-    const binding = resolveStockBinding(item);
-    if (!binding) continue;
     const itemQty = Number(item.quantity ?? 0);
     if (!Number.isFinite(itemQty) || itemQty <= 0) continue;
+
+    const menuId = item?.menuItem?.id ? String(item.menuItem.id) : '';
+    const recipeRows = menuId ? recipesByMenuId.get(menuId) : undefined;
+    if (recipeRows && recipeRows.length > 0) {
+      for (const rec of recipeRows) {
+        if (rec.qty_per_unit > 0) {
+          dedMap.set(rec.stock_item_id, (dedMap.get(rec.stock_item_id) || 0) + itemQty * rec.qty_per_unit);
+        }
+      }
+      continue;
+    }
+
+    const binding = resolveStockBinding(item);
+    if (!binding) continue;
     const qtyToDeduct = itemQty * binding.stockQtyPerUnit;
     dedMap.set(binding.stockItemId, (dedMap.get(binding.stockItemId) || 0) + qtyToDeduct);
   }

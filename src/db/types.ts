@@ -106,6 +106,7 @@ export interface DBStockItem {
   quantity: number;
   unit: string;
   minThreshold: number;
+  costPerUnit?: number;
   lastUpdated: number;
 }
 

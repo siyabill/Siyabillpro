@@ -2,7 +2,8 @@ import { useState, useEffect, useRef } from 'react';
 import { DBMenuItem, db, getNextKotNumber, settleBillAtomic, checkCustomerCreditLimit, normalizePhone, findCustomerByPhone, enqueuePrintJob } from '../db';
 import { calculateBillTotals } from '../utils/billingMath';
 import { useLiveQuery } from '../db';
-import { Plus, Minus, Printer, Save, UserPlus, Tag, Star, Trash2, ChevronLeft, ChevronRight, X, CheckCircle } from 'lucide-react';
+import { Plus, Minus, Printer, Save, UserPlus, Tag, Star, Trash2, ChevronLeft, ChevronRight, X, CheckCircle, MessageCircle } from 'lucide-react';
+import { shareBillOnWhatsApp } from '../utils/whatsappBillShare';
 import { trackEvent } from '../utils/analytics';
 import { ThermalPrinter } from '../printer';
 import CustomerModal from './CustomerModal';
@@ -258,7 +259,7 @@ export default function QuickBilling() {
   const [showKdsConfirm, setShowKdsConfirm] = useState<boolean>(false);
   const [pendingKdsData, setPendingKdsData] = useState<{ newItemsToPrint: any[], kotNum: string } | null>(null);
   const [pendingKotNum, setPendingKotNum] = useState<string | null>(null);
-  const [settledBillData, setSettledBillData] = useState<{ total: number; billNumber: number } | null>(null);
+  const [settledBillData, setSettledBillData] = useState<{ total: number; billNumber: number; billRecord?: any } | null>(null);
 
   const isSettleInProgress = useRef(false);
   const pendingBillIdRef = useRef<{ fingerprint: string; billId: string; timestamp: number } | null>(null);
@@ -603,7 +604,7 @@ export default function QuickBilling() {
       }
 
       pendingBillIdRef.current = null;
-      setSettledBillData({ total, billNumber: currentSeq });
+      setSettledBillData({ total, billNumber: currentSeq, billRecord });
       trackEvent('settle_bill', 'billing', paymentMethod, total);
 
       setCart([]);
@@ -1183,6 +1184,23 @@ export default function QuickBilling() {
 
             {/* Action Buttons */}
             <div className="flex flex-col w-full gap-2.5">
+              {settledBillData.billRecord && (
+                <button
+                  type="button"
+                  onClick={() => shareBillOnWhatsApp({
+                    bill: settledBillData.billRecord,
+                    restaurantName: globalSettings?.restaurantName,
+                    gstNumber: globalSettings?.gstNumber,
+                    thankYouMessage: globalSettings?.thankYouMessage,
+                    upiId: globalSettings?.upiId
+                  })}
+                  className="w-full py-3 bg-[#25D366] hover:bg-[#1ebe5d] text-white rounded-2xl font-black text-xs uppercase tracking-wider transition-all duration-300 transform active:scale-95 shadow-md flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <MessageCircle size={16} />
+                  Share Bill on WhatsApp
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => setSettledBillData(null)}

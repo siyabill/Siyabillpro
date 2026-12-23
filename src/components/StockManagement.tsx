@@ -4,6 +4,7 @@ import { db, DBStockItem, DBStockTransaction, triggerPull } from '../db';
 import { Plus, Trash2, Edit2, AlertTriangle, Package, CalendarDays, ShoppingCart, MinusCircle, X, Download, FileText } from 'lucide-react';
 import { useToast } from './Toast';
 import ConfirmModal from './ConfirmModal';
+import RecipeCostingPanel from './RecipeCostingPanel';
 
 const formatDateToInput = (date: Date) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -12,6 +13,7 @@ const formatTimestampToTime = (timestamp: number) => new Date(timestamp).toLocal
 export default function StockManagement() {
   const [reportDate, setReportDate] = useState(formatDateToInput(new Date()));
   const stockItems = useLiveQuery(() => db.stockItems.toArray(), [], 'stock_items');
+  const menuItems = useLiveQuery(() => db.menuItems.toArray(), [], 'menu_items');
   const stockTransactions = useLiveQuery(async () => {
     const startMs = new Date(`${reportDate}T00:00:00`).getTime();
     const endMs = new Date(`${reportDate}T23:59:59.999`).getTime();
@@ -453,11 +455,20 @@ export default function StockManagement() {
 
           <div className="w-px h-8 bg-gray-200 dark:bg-slate-700 mx-1 hidden sm:block"></div>
           <div className="flex bg-gray-200 dark:bg-slate-800/60 p-1 rounded-xl">
-            <button onClick={() => setActiveTab('items')} className={`px-5 py-2 font-bold rounded-lg transition-all text-sm ${activeTab === 'items' ? 'bg-white dark:bg-slate-700 text-gray-800 dark:text-white shadow-sm dark:shadow-none' : 'text-gray-500 dark:text-slate-400 hover:text-gray-700 dark:hover:text-slate-200'}`}>Inventory</button>
-            <button onClick={() => setActiveTab('report')} className={`px-5 py-2 font-bold rounded-lg transition-all text-sm ${activeTab === 'report' ? 'bg-white dark:bg-slate-700 text-gray-800 dark:text-white shadow-sm dark:shadow-none' : 'text-gray-500 dark:text-slate-400 hover:text-gray-700 dark:hover:text-slate-200'}`}>Daily Report</button>
+            <button onClick={() => setActiveTab('items')} className={`px-4 py-2 font-bold rounded-lg transition-all text-sm ${activeTab === 'items' ? 'bg-white dark:bg-slate-700 text-gray-800 dark:text-white shadow-sm dark:shadow-none' : 'text-gray-500 dark:text-slate-400 hover:text-gray-700 dark:hover:text-slate-200'}`}>Inventory</button>
+            <button onClick={() => setActiveTab('recipes')} className={`px-4 py-2 font-bold rounded-lg transition-all text-sm ${activeTab === 'recipes' ? 'bg-white dark:bg-slate-700 text-gray-800 dark:text-white shadow-sm dark:shadow-none' : 'text-gray-500 dark:text-slate-400 hover:text-gray-700 dark:hover:text-slate-200'}`}>Recipes & Cost</button>
+            <button onClick={() => setActiveTab('report')} className={`px-4 py-2 font-bold rounded-lg transition-all text-sm ${activeTab === 'report' ? 'bg-white dark:bg-slate-700 text-gray-800 dark:text-white shadow-sm dark:shadow-none' : 'text-gray-500 dark:text-slate-400 hover:text-gray-700 dark:hover:text-slate-200'}`}>Daily Report</button>
           </div>
         </div>
       </div>
+
+      {/* RECIPES & FOOD COSTING TAB */}
+      {activeTab === 'recipes' && (
+        <RecipeCostingPanel
+          stockItems={stockItems || []}
+          menuItems={menuItems || []}
+        />
+      )}
 
       {/* ITEMS TAB - Full Width Table */}
       {activeTab === 'items' && (

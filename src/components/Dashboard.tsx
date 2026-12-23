@@ -1,7 +1,8 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useLiveQuery, db, rescueBillItems, DBBill, recordCustomerCredit, revertCustomerCreditForBill, checkCustomerCreditLimit, normalizePhone } from '../db';
 import { OrderItem } from '../types';
-import { TrendingUp, ShoppingBag, Calculator, Eye, EyeOff, X, Printer, Download, Tag, Award, Clock, UserPlus } from 'lucide-react';
+import { TrendingUp, ShoppingBag, Calculator, Eye, EyeOff, X, Printer, Download, Tag, Award, Clock, UserPlus, MessageCircle } from 'lucide-react';
+import { shareBillOnWhatsApp } from '../utils/whatsappBillShare';
 import { ThermalPrinter } from '../printer';
 import DiscountModal from './DiscountModal';
 import CustomerModal from './CustomerModal';
@@ -980,12 +981,22 @@ export default function Dashboard() {
             <div className="p-4 border-t border-gray-100 dark:border-slate-700/50 bg-gray-50/80 dark:bg-slate-800/40 flex flex-col gap-2">
                <div className="flex gap-2">
                   <button onClick={() => handleDownloadBillPDF(viewBill)} className="flex-1 py-3 bg-gradient-to-r from-emerald-500 to-green-600 hover:from-emerald-600 hover:to-green-700 text-white rounded-xl font-bold flex items-center justify-center gap-2 transition-all shadow-lg shadow-green-200 dark:shadow-none active:scale-95">
-                     <Download size={20} />
-                     Download PDF
+                     <Download size={18} />
+                     PDF
+                  </button>
+                  <button onClick={() => shareBillOnWhatsApp({
+                     bill: { ...viewBill, items: rescueBillItems(viewBill) },
+                     restaurantName: globalSettings?.restaurantName,
+                     gstNumber: globalSettings?.gstNumber,
+                     thankYouMessage: globalSettings?.thankYouMessage,
+                     upiId: globalSettings?.upiId
+                  })} className="flex-1 py-3 bg-[#25D366] hover:bg-[#1ebe5d] text-white rounded-xl font-bold flex items-center justify-center gap-2 transition-all shadow-lg shadow-green-200 dark:shadow-none active:scale-95">
+                     <MessageCircle size={18} />
+                     WhatsApp
                   </button>
                   <button onClick={() => handleReprint(viewBill)} className="flex-1 py-3 bg-gradient-to-r from-indigo-500 to-indigo-600 hover:from-indigo-600 hover:to-indigo-700 text-white rounded-xl font-bold flex items-center justify-center gap-2 transition-all shadow-lg shadow-indigo-200 dark:shadow-indigo-950/30 active:scale-95">
-                     <Printer size={20} />
-                     Print Receipt
+                     <Printer size={18} />
+                     Print
                   </button>
                </div>
             </div>

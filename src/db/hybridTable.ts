@@ -1300,8 +1300,8 @@ const selfOrdersTable = new HybridTable<DBSelfOrder>(
 
 const stockItemsTable = new HybridTable<DBStockItem>(
   'stock_items',
-  (s, uid) => ({ app_user_id: uid, id: s.id, name: s.name, quantity: s.quantity, unit: s.unit, min_threshold: s.minThreshold, last_updated: s.lastUpdated, updated_at: new Date().toISOString() }),
-  (r) => ({ id: r.id, name: r.name, quantity: Number(r.quantity), unit: r.unit, minThreshold: Number(r.min_threshold), lastUpdated: Number(r.last_updated) }),
+  (s, uid) => ({ app_user_id: uid, id: s.id, name: s.name, quantity: s.quantity, unit: s.unit, min_threshold: s.minThreshold, cost_per_unit: s.costPerUnit ?? 0, last_updated: s.lastUpdated, updated_at: new Date().toISOString() }),
+  (r) => ({ id: r.id, name: r.name, quantity: Number(r.quantity), unit: r.unit, minThreshold: Number(r.min_threshold), costPerUnit: Number(r.cost_per_unit ?? 0), lastUpdated: Number(r.last_updated) }),
   true
 );
 

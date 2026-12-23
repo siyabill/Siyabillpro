@@ -3,7 +3,8 @@ import { Table, OrderItem, MenuItem, mergeOrderItems, MergedTableSnapshot } from
 import { DBMenuItem, DBCategory, db, getNextKotNumber, settleBillAtomic, checkCustomerCreditLimit, normalizePhone, findCustomerByPhone } from '../db';
 import { calculateBillTotals } from '../utils/billingMath';
 import { useLiveQuery } from '../db';
-import { Plus, Minus, Star, UserPlus, Tag, Printer, ArrowLeft, Trash2, ChevronLeft, ChevronRight, X, CheckCircle, GitMerge, Undo2 } from 'lucide-react';
+import { Plus, Minus, Star, UserPlus, Tag, Printer, ArrowLeft, Trash2, ChevronLeft, ChevronRight, X, CheckCircle, GitMerge, Undo2, MessageCircle } from 'lucide-react';
+import { shareBillOnWhatsApp } from '../utils/whatsappBillShare';
 import { trackEvent } from '../utils/analytics';
 import { ThermalPrinter } from '../printer';
 import { useToast } from './Toast';
@@ -67,7 +68,7 @@ export default function OrderMenu({ tables, selectedTableId, onSelectTable, onUp
   const [pendingKdsData, setPendingKdsData] = useState<{ newItemsToPrint: OrderItem[], kotNum: string } | null>(null);
   const [localOrders, setLocalOrders] = useState<OrderItem[]>([]);
   const [pendingKotNum, setPendingKotNum] = useState<string | null>(null);
-  const [settledBillData, setSettledBillData] = useState<{ total: number; billNumber: number; tableLabel?: string } | null>(null);
+  const [settledBillData, setSettledBillData] = useState<{ total: number; billNumber: number; tableLabel?: string; billRecord?: any } | null>(null);
 
   useEffect(() => {
     if (localOrders.length === 0) {
@@ -859,7 +860,7 @@ export default function OrderMenu({ tables, selectedTableId, onSelectTable, onUp
 
       await onSettleBill(table.id, paymentMethod);
       pendingBillIdRef.current = null;
-      setSettledBillData({ total: finalTotal, billNumber: currentSeq, tableLabel: String(billTableId) });
+      setSettledBillData({ total: finalTotal, billNumber: currentSeq, tableLabel: String(billTableId), billRecord });
       try {
         localStorage.removeItem(`table_merged_meta_${table.id}`);
         localStorage.removeItem(`table_discount_meta_${table.id}`);
@@ -1792,6 +1793,23 @@ export default function OrderMenu({ tables, selectedTableId, onSelectTable, onUp
 
             {/* Action Buttons */}
             <div className="flex flex-col w-full gap-2.5">
+              {settledBillData.billRecord && (
+                <button
+                  type="button"
+                  onClick={() => shareBillOnWhatsApp({
+                    bill: settledBillData.billRecord,
+                    restaurantName: globalSettings?.restaurantName,
+                    gstNumber: globalSettings?.gstNumber,
+                    thankYouMessage: globalSettings?.thankYouMessage,
+                    upiId: globalSettings?.upiId
+                  })}
+                  className="w-full py-3 bg-[#25D366] hover:bg-[#1ebe5d] text-white rounded-2xl font-black text-xs uppercase tracking-wider transition-all duration-300 transform active:scale-95 shadow-md flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <MessageCircle size={16} />
+                  Share Bill on WhatsApp
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
