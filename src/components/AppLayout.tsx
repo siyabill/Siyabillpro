@@ -5,7 +5,8 @@ import {
   Settings, Store, LogOut, CheckCircle2, XCircle,
   Unplug, AlertTriangle, Megaphone, Users, Bell, UserCheck
 } from 'lucide-react';
-import { db, useLiveQuery, notifyGlobalChange, getNextKotNumber } from '../db';
+import { db, useLiveQuery, notifyGlobalChange, getNextKotNumber, supabase, triggerPull } from '../db';
+import StaffPinModal from './StaffPinModal';
 // ThermalPrinter loaded dynamically on button click to keep printer.ts out of initial bundle
 import { useApp } from '../contexts/AppContext';
 import { useTheme } from '../contexts/ThemeContext';
@@ -40,11 +41,28 @@ export function AppLayout({
   hasLowStock,
   children,
 }: AppLayoutProps) {
-  const { user, activeTab, setActiveTab, logout } = useApp();
+  const { user, activeTab, setActiveTab, logout, activeShift, canAccessTab } = useApp();
   const { toggleTheme, isDark } = useTheme();
   const { showToast } = useToast();
   const [showProfileMenu, setShowProfileMenu] = React.useState(false);
   const [showMobileMenu, setShowMobileMenu] = React.useState(false);
+  const [showShiftModal, setShowShiftModal] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
+
+  const handleRetryReconnect = async () => {
+    if (!supabase || reconnecting) return;
+    setReconnecting(true);
+    try {
+      const { error } = await supabase.from('restaurant_profile').select('id').limit(1);
+      if (error) throw error;
+      triggerPull(false);
+      showToast('Cloud connection restored!', 'success');
+    } catch {
+      showToast('Still unable to reach server. Check your internet connection.', 'error');
+    } finally {
+      setReconnecting(false);
+    }
+  };
 
   const [showPendingOrdersModal, setShowPendingOrdersModal] = useState(false);
   const selfOrders = useLiveQuery(() => db.selfOrders.toArray(), [], 'self_orders') || [];
@@ -236,12 +254,12 @@ export function AppLayout({
             <NavItem icon={<Crown size={14} className="text-red-500 animate-pulse" />} label="Premium" active={activeTab === 'subscription'} onClick={() => setActiveTab('subscription')} />
           ) : (
             <>
-              <NavItem icon={<LayoutDashboard size={14} />} label="Dashboard" active={activeTab === 'dashboard'} onClick={() => setActiveTab('dashboard')} />
-              <NavItem icon={<LayoutGrid size={14} />} label="Dine-In" active={activeTab === 'tables'} onClick={() => setActiveTab('tables')} />
-              <NavItem icon={<Zap size={14} />} label="Quick" active={activeTab === 'quick'} onClick={() => setActiveTab('quick')} />
-              <NavItem icon={<ChefHat size={14} />} label="Kitchen" active={activeTab === 'kot'} onClick={() => setActiveTab('kot')} />
-              <NavItem icon={<BookOpen size={14} />} label="Menu" active={activeTab === 'menu'} onClick={() => setActiveTab('menu')} />
-              <NavItem
+              {canAccessTab('dashboard') && <NavItem icon={<LayoutDashboard size={14} />} label="Dashboard" active={activeTab === 'dashboard'} onClick={() => setActiveTab('dashboard')} />}
+              {canAccessTab('tables') && <NavItem icon={<LayoutGrid size={14} />} label="Dine-In" active={activeTab === 'tables'} onClick={() => setActiveTab('tables')} />}
+              {canAccessTab('quick') && <NavItem icon={<Zap size={14} />} label="Quick" active={activeTab === 'quick'} onClick={() => setActiveTab('quick')} />}
+              {canAccessTab('kot') && <NavItem icon={<ChefHat size={14} />} label="Kitchen" active={activeTab === 'kot'} onClick={() => setActiveTab('kot')} />}
+              {canAccessTab('menu') && <NavItem icon={<BookOpen size={14} />} label="Menu" active={activeTab === 'menu'} onClick={() => setActiveTab('menu')} />}
+              {canAccessTab('stock') && <NavItem
                 icon={
                   <div className="relative">
                     <Package size={14} />
@@ -254,13 +272,13 @@ export function AppLayout({
                   </div>
                 }
                 label="Stock" active={activeTab === 'stock'} onClick={() => setActiveTab('stock')}
-              />
-              <NavItem icon={<BarChart3 size={14} />} label="Reports" active={activeTab === 'reports'} onClick={() => setActiveTab('reports')} />
-              <NavItem icon={<Users size={14} />} label="Customers" active={activeTab === 'customers' || activeTab === 'khata'} onClick={() => setActiveTab('customers')} />
-              <NavItem icon={<UserCheck size={14} />} label="Staff" active={activeTab === 'staff'} onClick={() => setActiveTab('staff')} />
-              <NavItem icon={<Settings size={14} />} label="Settings" active={activeTab === 'settings' || activeTab === 'profile'} onClick={() => setActiveTab('settings')} />
+              />}
+              {canAccessTab('reports') && <NavItem icon={<BarChart3 size={14} />} label="Reports" active={activeTab === 'reports'} onClick={() => setActiveTab('reports')} />}
+              {canAccessTab('customers') && <NavItem icon={<Users size={14} />} label="Customers" active={activeTab === 'customers' || activeTab === 'khata'} onClick={() => setActiveTab('customers')} />}
+              {canAccessTab('staff') && <NavItem icon={<UserCheck size={14} />} label="Staff" active={activeTab === 'staff'} onClick={() => setActiveTab('staff')} />}
+              {canAccessTab('settings') && <NavItem icon={<Settings size={14} />} label="Settings" active={activeTab === 'settings' || activeTab === 'profile'} onClick={() => setActiveTab('settings')} />}
               <NavItem icon={<HelpCircle size={14} />} label="Help" active={activeTab === 'help'} onClick={() => setActiveTab('help')} />
-              <NavItem icon={<Crown size={14} className="text-amber-500" />} label="Premium" active={activeTab === 'subscription'} onClick={() => setActiveTab('subscription')} />
+              {canAccessTab('subscription') && <NavItem icon={<Crown size={14} className="text-amber-500" />} label="Premium" active={activeTab === 'subscription'} onClick={() => setActiveTab('subscription')} />}
             </>
           )}
         </nav>
@@ -271,6 +289,25 @@ export function AppLayout({
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col overflow-hidden relative pb-[64px] md:pb-0">
+        {/* Online-Only Fast Reconnect Banner */}
+        {(!isOnline || syncStatus === 'error') && (
+          <div className="bg-amber-600 text-white px-5 py-2 flex items-center justify-between gap-3 text-xs font-bold shrink-0 shadow-md">
+            <span className="flex items-center gap-2">
+              <AlertTriangle size={14} className="shrink-0 animate-pulse" />
+              {!isOnline
+                ? 'Internet disconnected — online billing paused until connection returns.'
+                : 'Cloud sync interrupted — please check your internet connection.'}
+            </span>
+            <button
+              onClick={handleRetryReconnect}
+              disabled={reconnecting}
+              className="px-3 py-1 rounded-lg bg-white/20 hover:bg-white/30 text-[10px] font-black uppercase tracking-wider shrink-0 disabled:opacity-50"
+            >
+              {reconnecting ? 'Checking...' : 'Retry Now'}
+            </button>
+          </div>
+        )}
+
         {/* Global Announcement Banner */}
         {announcement && (
           <div className="bg-gradient-to-r from-orange-500 via-pink-500 to-purple-600 text-white px-6 py-3 flex items-center justify-between shadow-lg text-xs md:text-sm font-bold tracking-wide border-b border-orange-500/20 shrink-0 relative overflow-hidden group">
@@ -400,6 +437,7 @@ export function AppLayout({
             </button>
 
             {/* Settings Header Shortcut */}
+            {canAccessTab('settings') && (
             <button
               onClick={() => setActiveTab('settings')}
               className={`p-2 rounded-xl transition-all duration-300 border shadow-sm cursor-pointer ${
@@ -411,8 +449,23 @@ export function AppLayout({
             >
               <Settings size={16} />
             </button>
+            )}
             </>
             )}
+
+            {/* Shift / Role PIN Switcher */}
+            <button
+              onClick={() => setShowShiftModal(true)}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-full font-bold border transition-colors text-xs shadow-sm cursor-pointer ${
+                activeShift
+                  ? 'bg-indigo-600 text-white border-indigo-600 hover:bg-indigo-500'
+                  : 'bg-indigo-50 dark:bg-indigo-950/30 text-indigo-700 dark:text-indigo-300 border-indigo-100 dark:border-indigo-900/30 hover:bg-indigo-100'
+              }`}
+              title="Switch Staff Shift (4-digit PIN)"
+            >
+              <UserCheck size={14} />
+              <span className="hidden lg:inline">{activeShift ? `${activeShift.name} (${activeShift.role})` : 'Owner'}</span>
+            </button>
 
             {/* Theme Toggle */}
             <button onClick={toggleTheme} className="p-2 rounded-xl bg-gray-100 dark:bg-slate-800 hover:bg-gray-200 dark:hover:bg-slate-700 transition-all duration-300 text-gray-600 dark:text-slate-300 hover:text-orange-500 dark:hover:text-orange-400 border border-gray-200/50 dark:border-slate-700/50 shadow-sm cursor-pointer" title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}>
@@ -616,6 +669,8 @@ export function AppLayout({
           </div>
         )}
       </div>
+      {/* Staff Role 4-Digit PIN Switcher Modal */}
+      <StaffPinModal isOpen={showShiftModal} onClose={() => setShowShiftModal(false)} />
     </div>
   );
 }

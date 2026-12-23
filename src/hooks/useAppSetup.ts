@@ -56,7 +56,7 @@ export function useAppSetup() {
     }
   };
 
-  // --- Online/Offline ---
+  // --- Online/Offline + lightweight cloud reconnect probe ---
   useEffect(() => {
     const handleOnline = () => setIsOnline(true);
     const handleOffline = () => setIsOnline(false);
@@ -67,6 +67,24 @@ export function useAppSetup() {
       window.removeEventListener('offline', handleOffline);
     };
   }, []);
+
+  useEffect(() => {
+    if (isOnline && syncStatus !== 'error') return;
+    if (!supabase || !user?.id) return;
+
+    const probe = async () => {
+      if (!navigator.onLine || !supabase) return;
+      try {
+        const { error } = await supabase.from('restaurant_profile').select('id').limit(1);
+        if (!error) {
+          setIsOnline(true);
+        }
+      } catch (_) {}
+    };
+
+    const timer = setInterval(probe, 15000);
+    return () => clearInterval(timer);
+  }, [isOnline, syncStatus, user?.id]);
 
   // --- Sync status listener ---
   useEffect(() => {

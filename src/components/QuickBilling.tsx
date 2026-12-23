@@ -261,6 +261,7 @@ export default function QuickBilling() {
   const [settledBillData, setSettledBillData] = useState<{ total: number; billNumber: number } | null>(null);
 
   const isSettleInProgress = useRef(false);
+  const pendingBillIdRef = useRef<{ fingerprint: string; billId: string; timestamp: number } | null>(null);
   const isSettleInProgressRef = useRef(false);
   const categoryContainerRef = useRef<HTMLDivElement>(null);
 
@@ -541,8 +542,15 @@ export default function QuickBilling() {
       }
 
       const isCloudPrintSendingEnabled = shouldPrint && (localStorage.getItem('enableCloudPrintSending') !== 'false');
-      const billTimestamp = Date.now();
-      const billId = billTimestamp.toString() + (isCloudPrintSendingEnabled ? '' : '-nocp');
+      const settleFingerprint = `Quick:${total}:${paymentMethod}:${cart.map(o => `${o.menuItem?.id}:${o.quantity}`).join(',')}`;
+      const pendingKey = pendingBillIdRef.current;
+      const billTimestamp = pendingKey && pendingKey.fingerprint === settleFingerprint
+        ? pendingKey.timestamp
+        : Date.now();
+      const billId = pendingKey && pendingKey.fingerprint === settleFingerprint
+        ? pendingKey.billId
+        : billTimestamp.toString() + (isCloudPrintSendingEnabled ? '' : '-nocp');
+      pendingBillIdRef.current = { fingerprint: settleFingerprint, billId, timestamp: billTimestamp };
 
       // Single atomic Postgres transaction: sequence + bill + stock + POS customer + Khata credit
       const { billNumber: currentSeq, billRecord } = await settleBillAtomic({
@@ -594,6 +602,7 @@ export default function QuickBilling() {
         showToast(`Bill #${currentSeq} Saved Successfully`);
       }
 
+      pendingBillIdRef.current = null;
       setSettledBillData({ total, billNumber: currentSeq });
       trackEvent('settle_bill', 'billing', paymentMethod, total);
 

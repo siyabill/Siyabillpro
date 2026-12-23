@@ -5,11 +5,33 @@ import { localDb, cleanupRealtime, clearAllLocalTables } from '../db';
 import { encryptText, decryptText } from '../utils/crypto';
 import { logger } from '../utils/logger';
 
+export interface ActiveStaffShift {
+  staffId: string;
+  name: string;
+  role: 'manager' | 'cashier' | 'waiter' | 'chef' | 'helper' | string;
+}
+
+export function roleCanAccessTab(role: string | null | undefined, tab: string): boolean {
+  if (!role || role === 'owner') return true;
+  if (tab === 'help') return true;
+  if (role === 'manager') {
+    return !['staff', 'settings', 'profile', 'subscription'].includes(tab);
+  }
+  if (role === 'cashier') {
+    return ['dashboard', 'tables', 'quick', 'kot', 'customers', 'khata'].includes(tab);
+  }
+  // waiter / chef / helper default to service screens only
+  return ['tables', 'quick', 'kot'].includes(tab);
+}
+
 interface AppContextType {
   user: AppUser | null;
   setUser: (user: AppUser | null) => void;
   activeTab: string;
   setActiveTab: (tab: string) => void;
+  activeShift: ActiveStaffShift | null;
+  setActiveShift: (shift: ActiveStaffShift | null) => void;
+  canAccessTab: (tab: string) => boolean;
   cart: OrderItem[];
   setCart: React.Dispatch<React.SetStateAction<OrderItem[]>>;
   clearCart: () => void;
@@ -98,6 +120,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AppUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('dashboard');
+  const [activeShift, setActiveShift] = useState<ActiveStaffShift | null>(null);
+  const canAccessTab = (tab: string) => roleCanAccessTab(activeShift?.role, tab);
   const [cart, setCart] = useState<OrderItem[]>([]);
   const [cartLoaded, setCartLoaded] = useState(false);
   const [isRecoveryMode, setIsRecoveryMode] = useState(false);
@@ -217,6 +241,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           }
         } else if (event === 'SIGNED_OUT') {
           clearUserPiiFromLocalStorage();
+          setActiveShift(null);
           setCartLoaded(false);
           setCart([]);
           setUser(null);
@@ -293,6 +318,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       logger.error('Logout cleanup error:', err);
     } finally {
       setCartLoaded(false);
+      setActiveShift(null);
       setUser(null);
       setActiveTab('dashboard');
       setCart([]);
@@ -303,6 +329,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     <AppContext.Provider value={{ 
       user, setUser, 
       activeTab, setActiveTab, 
+      activeShift, setActiveShift,
+      canAccessTab,
       cart, setCart, clearCart,
       logout,
       loading,

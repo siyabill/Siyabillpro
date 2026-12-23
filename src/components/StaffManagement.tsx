@@ -1,11 +1,11 @@
-import { useState, useMemo } from 'react';
-import { useLiveQuery, db } from '../db';
+import { useState, useMemo, useEffect } from 'react';
+import { useLiveQuery, db, supabase } from '../db';
 import { DBStaff, DBStaffAttendance, DBStaffAdvance } from '../db/types';
 import {
   Users, UserPlus, Calendar, IndianRupee, CheckCircle2,
   Edit3, Trash2, Wallet, X,
   ChevronLeft, ChevronRight, Phone,
-  Receipt, Sparkles, Printer, Table2
+  Receipt, Sparkles, Printer, Table2, KeyRound
 } from 'lucide-react';
 import { useToast } from './Toast';
 import { escapeHtml } from '../utils/escapeHtml';
@@ -41,6 +41,72 @@ export default function StaffManagement() {
   const [showAddStaffModal, setShowAddStaffModal] = useState<boolean>(false);
   const [editingStaff, setEditingStaff] = useState<DBStaff | null>(null);
   const [showAdvanceModal, setShowAdvanceModal] = useState<boolean>(false);
+  const [pinTargetStaff, setPinTargetStaff] = useState<DBStaff | null>(null);
+  const [pinValue, setPinValue] = useState<string>('');
+  const [pinSaving, setPinSaving] = useState<boolean>(false);
+  const [pinStaffIds, setPinStaffIds] = useState<Set<string>>(new Set());
+
+  const refreshPinStatuses = async () => {
+    if (!supabase) return;
+    try {
+      const { data } = await supabase.rpc('list_staff_pin_status');
+      const ids = new Set<string>();
+      if (Array.isArray(data)) {
+        data.forEach((row: { staff_id?: string; has_pin?: boolean }) => {
+          if (row.staff_id && row.has_pin) ids.add(row.staff_id);
+        });
+      }
+      setPinStaffIds(ids);
+    } catch (_) {}
+  };
+
+  useEffect(() => {
+    void refreshPinStatuses();
+  }, []);
+
+  const handleSaveStaffPin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pinTargetStaff || !supabase) return;
+    if (!/^\d{4}$/.test(pinValue)) {
+      showToast('PIN must be exactly 4 digits.', 'error');
+      return;
+    }
+    setPinSaving(true);
+    try {
+      const { error } = await supabase.rpc('set_staff_pin', {
+        p_staff_id: pinTargetStaff.id,
+        p_pin: pinValue
+      });
+      if (error) throw error;
+      showToast(`4-digit login PIN set for ${pinTargetStaff.name}!`, 'success');
+      setPinTargetStaff(null);
+      setPinValue('');
+      await refreshPinStatuses();
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to save staff PIN.', 'error');
+    } finally {
+      setPinSaving(false);
+    }
+  };
+
+  const handleClearStaffPin = async () => {
+    if (!pinTargetStaff || !supabase) return;
+    setPinSaving(true);
+    try {
+      const { error } = await supabase.rpc('clear_staff_pin', {
+        p_staff_id: pinTargetStaff.id
+      });
+      if (error) throw error;
+      showToast(`PIN removed for ${pinTargetStaff.name}.`, 'success');
+      setPinTargetStaff(null);
+      setPinValue('');
+      await refreshPinStatuses();
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to clear PIN.', 'error');
+    } finally {
+      setPinSaving(false);
+    }
+  };
 
   // Form states for Staff Add/Edit
   const [staffName, setStaffName] = useState<string>('');
@@ -1371,8 +1437,20 @@ export default function StaffManagement() {
                       + Give Advance
                     </button>
                     <button
+                      onClick={() => { setPinTargetStaff(staff); setPinValue(''); }}
+                      className={`py-2.5 px-3 font-bold text-xs rounded-xl border transition-all cursor-pointer flex items-center gap-1 ${
+                        pinStaffIds.has(staff.id)
+                          ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800/60'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-transparent hover:bg-slate-200'
+                      }`}
+                      title="Configure 4-digit shift login PIN"
+                    >
+                      <KeyRound size={12} />
+                      {pinStaffIds.has(staff.id) ? 'PIN Set' : 'Set PIN'}
+                    </button>
+                    <button
                       onClick={() => setActiveTab('payroll')}
-                      className="py-2.5 px-4 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold text-xs rounded-xl hover:bg-slate-200 dark:hover:bg-slate-700 transition-all cursor-pointer"
+                      className="py-2.5 px-3 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold text-xs rounded-xl hover:bg-slate-200 dark:hover:bg-slate-700 transition-all cursor-pointer"
                     >
                       Payroll
                     </button>
@@ -1792,6 +1870,66 @@ export default function StaffManagement() {
                   className="flex-1 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-xs rounded-xl shadow-md shadow-emerald-500/20 cursor-pointer"
                 >
                   Save Advance
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* 4-Digit Shift PIN Modal */}
+      {pinTargetStaff && (
+        <div className="fixed inset-0 z-[1000] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => !pinSaving && setPinTargetStaff(null)}>
+          <div className="w-full max-w-sm bg-white dark:bg-[#0f172a] border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-2xl" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h3 className="font-black text-sm text-slate-900 dark:text-white flex items-center gap-2">
+                  <KeyRound size={16} className="text-indigo-500" />
+                  Shift PIN — {pinTargetStaff.name}
+                </h3>
+                <p className="text-[11px] font-semibold text-slate-400 mt-0.5 uppercase">{pinTargetStaff.role} role access (bcrypt hashed on server)</p>
+              </div>
+              <button onClick={() => setPinTargetStaff(null)} className="p-1 text-slate-400 hover:text-slate-700">
+                <X size={16} />
+              </button>
+            </div>
+            <form onSubmit={handleSaveStaffPin} className="flex flex-col gap-3">
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={4}
+                pattern="\d{4}"
+                required
+                value={pinValue}
+                onChange={e => setPinValue(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                placeholder="••••"
+                className="w-full px-4 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-center tracking-[0.8em] text-xl font-black text-slate-900 dark:text-white outline-none focus:border-indigo-500"
+              />
+              <div className="flex gap-2 pt-2">
+                {pinStaffIds.has(pinTargetStaff.id) && (
+                  <button
+                    type="button"
+                    disabled={pinSaving}
+                    onClick={handleClearStaffPin}
+                    className="px-3 py-2.5 bg-rose-50 dark:bg-rose-950/30 text-rose-600 font-bold text-xs rounded-xl border border-rose-200 dark:border-rose-900/50 cursor-pointer disabled:opacity-50"
+                  >
+                    Remove
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={pinSaving}
+                  onClick={() => setPinTargetStaff(null)}
+                  className="flex-1 py-2.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold text-xs rounded-xl cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={pinSaving || pinValue.length !== 4}
+                  className="flex-1 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs rounded-xl cursor-pointer disabled:opacity-50"
+                >
+                  {pinSaving ? 'Saving...' : 'Save PIN'}
                 </button>
               </div>
             </form>

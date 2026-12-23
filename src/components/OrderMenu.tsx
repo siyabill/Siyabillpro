@@ -246,6 +246,7 @@ export default function OrderMenu({ tables, selectedTableId, onSelectTable, onUp
   }, [selectedTableId]);
 
   const isSettleInProgress = useRef(false);
+  const pendingBillIdRef = useRef<{ fingerprint: string; billId: string; timestamp: number } | null>(null);
 
   const globalSettings = useLiveQuery(async () => {
     const profile = await db.restaurantProfile.get('global');
@@ -785,8 +786,15 @@ export default function OrderMenu({ tables, selectedTableId, onSelectTable, onUp
       }
 
       const isCloudPrintSendingEnabled = shouldPrint && (localStorage.getItem('enableCloudPrintSending') !== 'false');
-      const billTimestamp = Date.now();
-      const billId = billTimestamp.toString() + (isCloudPrintSendingEnabled ? '' : '-nocp');
+      const settleFingerprint = `${table.id}:${finalTotal}:${paymentMethod}:${localOrders.map(o => `${o.menuItem?.id}:${o.quantity}`).join(',')}`;
+      const pendingKey = pendingBillIdRef.current;
+      const billTimestamp = pendingKey && pendingKey.fingerprint === settleFingerprint
+        ? pendingKey.timestamp
+        : Date.now();
+      const billId = pendingKey && pendingKey.fingerprint === settleFingerprint
+        ? pendingKey.billId
+        : billTimestamp.toString() + (isCloudPrintSendingEnabled ? '' : '-nocp');
+      pendingBillIdRef.current = { fingerprint: settleFingerprint, billId, timestamp: billTimestamp };
 
       const mergedIds = getEffectiveMergedIds(table);
       const isMerged = mergedIds.length > 0;
@@ -850,6 +858,7 @@ export default function OrderMenu({ tables, selectedTableId, onSelectTable, onUp
       }
 
       await onSettleBill(table.id, paymentMethod);
+      pendingBillIdRef.current = null;
       setSettledBillData({ total: finalTotal, billNumber: currentSeq, tableLabel: String(billTableId) });
       try {
         localStorage.removeItem(`table_merged_meta_${table.id}`);

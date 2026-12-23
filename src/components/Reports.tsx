@@ -23,6 +23,7 @@ import {
   formatDateStr,
   fastFormatDate
 } from '../utils/reportHelpers';
+import { downloadGstr1Workbook } from '../utils/gstExport';
 
 import SummaryTab from './reports/SummaryTab';
 import DailyTab from './reports/DailyTab';
@@ -550,28 +551,21 @@ export default function Reports() {
     downloadBlob(csvContent, `restaurant_report_${activeTab}`);
   };
 
-  const downloadGSTExcel = () => {
-    const taxRate = globalSettings?.gstPercentage ?? 5;
-    const halfRate = (taxRate / 2).toFixed(1);
-    let csvContent = `Date,Bill No,Customer,Subtotal,Discount,Taxable Amount,CGST (${halfRate}%),SGST (${halfRate}%),Total Amount\n`;
-    [...filteredBills].sort((a, b) => b.timestamp - a.timestamp).forEach(b => {
-      if (b.data?.status === 'cancelled') return;
-      const taxable = Math.max(0, b.subtotal - (b.discount || 0));
-      const cgst = b.tax / 2;
-      const sgst = b.tax / 2;
-      csvContent += [
-        escapeCsvCell(formatDate(b.timestamp)),
-        escapeCsvCell(b.billNumber || b.id),
-        escapeCsvCell(b.customerName || '-'),
-        escapeCsvCell(b.subtotal.toFixed(2)),
-        escapeCsvCell((b.discount || 0).toFixed(2)),
-        escapeCsvCell(taxable.toFixed(2)),
-        escapeCsvCell(cgst.toFixed(2)),
-        escapeCsvCell(sgst.toFixed(2)),
-        escapeCsvCell(b.total.toFixed(2))
-      ].join(',') + '\n';
-    });
-    downloadBlob(csvContent, 'GST_Tax_Report');
+  const downloadGSTExcel = async () => {
+    try {
+      await downloadGstr1Workbook({
+        bills: filteredBills,
+        startDate,
+        endDate,
+        restaurantName: globalSettings?.restaurantName || 'Restaurant',
+        gstNumber: globalSettings?.gstNumber || '',
+        defaultGstRate: globalSettings?.gstPercentage ?? 5
+      });
+      showToast('CA-ready GSTR-1 Excel workbook downloaded!', 'success');
+    } catch (err: any) {
+      console.error('GSTR-1 export failed:', err);
+      showToast('Failed to export GSTR-1 workbook: ' + (err?.message || err), 'error');
+    }
   };
 
   const downloadPnLExcel = () => {
@@ -923,9 +917,9 @@ export default function Reports() {
               onClick={downloadGSTExcel} 
               disabled={isBillExportDisabled}
               className="px-3 py-2 text-gray-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-xl font-bold text-xs min-h-[36px] flex items-center gap-1.5 transition-all border border-transparent hover:border-emerald-200 disabled:opacity-50 disabled:pointer-events-none dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-emerald-400" 
-              title="Download GST Report"
+              title="Download CA-Ready GSTR-1 Excel Workbook (.xlsx)"
             >
-              <Download size={13} /> GST
+              <Download size={13} /> GSTR-1
             </button>
             <button 
               onClick={downloadPnLExcel} 
