@@ -67,16 +67,29 @@ export default function CsvImportModal({
       }
     }
 
-    const XLSX = await import('xlsx');
-    const worksheet = XLSX.utils.json_to_sheet(data);
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, "Menu");
+    const { default: writeXlsxFile } = await import('write-excel-file/browser');
+    const rows = [
+      [
+        { value: 'Category', fontWeight: 'bold' as const },
+        { value: 'Item Name', fontWeight: 'bold' as const },
+        { value: 'Full Price', fontWeight: 'bold' as const },
+        { value: 'Half Price', fontWeight: 'bold' as const },
+      ],
+      ...data.map(row => [
+        { type: String, value: String(row['Category'] ?? '') },
+        { type: String, value: String(row['Item Name'] ?? '') },
+        { type: Number, value: Number(row['Full Price'] ?? 0) },
+        typeof row['Half Price'] === 'number'
+          ? { type: Number, value: row['Half Price'] }
+          : { type: String, value: String(row['Half Price'] ?? '-') },
+      ]),
+    ];
 
     const fileName = !menuItems || menuItems.length === 0 
       ? "Sample_Menu_Template.xlsx" 
       : `Menu_Export_${new Date().toISOString().split('T')[0]}.xlsx`;
 
-    XLSX.writeFile(workbook, fileName);
+    await writeXlsxFile(rows, { sheet: 'Menu' }).toFile(fileName);
     showToast(`Excel File "${fileName}" successfully downloaded!`, 'success');
   };
 
@@ -161,31 +174,51 @@ export default function CsvImportModal({
     return items;
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    const reader = new FileReader();
+    const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
+    if (file.size > MAX_IMPORT_BYTES) {
+      showToast('File is too large. Maximum allowed size is 5 MB.', 'error');
+      e.target.value = '';
+      return;
+    }
 
-    if (file.name.endsWith('.xlsx') || file.name.endsWith('.xls')) {
-      reader.onload = async (event) => {
-        try {
-          const XLSX = await import('xlsx');
-          const data = new Uint8Array(event.target?.result as ArrayBuffer);
-          const workbook = XLSX.read(data, { type: 'array' });
-          const firstSheetName = workbook.SheetNames[0];
-          const worksheet = workbook.Sheets[firstSheetName];
-          const jsonData = XLSX.utils.sheet_to_json(worksheet) as any[];
+    const lowerName = file.name.toLowerCase();
+    if (lowerName.endsWith('.xls')) {
+      showToast('Legacy .xls format is not supported for security. Please save as .xlsx or .csv.', 'error');
+      e.target.value = '';
+      return;
+    }
 
-          const parsed = parseExcelJson(jsonData);
-          setCsvPreview(parsed);
-        } catch (err: any) {
-          showToast('Excel parse error: ' + (err.message || err), 'error');
-          setCsvPreview([]);
+    if (lowerName.endsWith('.xlsx')) {
+      try {
+        const { readSheet } = await import('read-excel-file/browser');
+        const rows = await readSheet(file);
+        if (!rows || rows.length < 2) {
+          throw new Error('Excel sheet is empty or missing data rows.');
         }
-      };
-      reader.readAsArrayBuffer(file);
+        if (rows.length > 5001) {
+          throw new Error('Excel sheet exceeds maximum limit of 5,000 rows.');
+        }
+        const headers = rows[0].map((h: unknown) => String(h ?? '').trim());
+        const jsonData = rows.slice(1).map((row: unknown[]) => {
+          const obj: Record<string, unknown> = {};
+          headers.forEach((header: string, idx: number) => {
+            if (header) obj[header] = row[idx] ?? '';
+          });
+          return obj;
+        });
+
+        const parsed = parseExcelJson(jsonData);
+        setCsvPreview(parsed);
+      } catch (err: any) {
+        showToast('Excel parse error: ' + (err.message || err), 'error');
+        setCsvPreview([]);
+      }
     } else {
+      const reader = new FileReader();
       reader.onload = (event) => {
         try {
           const text = event.target?.result as string;
@@ -266,7 +299,7 @@ export default function CsvImportModal({
             </div>
             <div>
               <h3 className="text-lg font-bold text-white">Excel / CSV Menu Import</h3>
-              <p className="text-emerald-100 text-xs">Select an Excel (.xlsx, .xls) or CSV (.csv) file</p>
+              <p className="text-emerald-100 text-xs">Select an Excel (.xlsx) or CSV (.csv) file</p>
             </div>
           </div>
           <button onClick={onClose} className="p-2 hover:bg-white/20 rounded-xl transition-colors" title="Close" aria-label="Close">
@@ -319,7 +352,7 @@ export default function CsvImportModal({
           <div className="border-2 border-dashed border-gray-200 dark:border-slate-800 hover:border-emerald-400 dark:hover:border-emerald-500 transition-colors p-8 rounded-2xl text-center relative bg-gray-50 dark:bg-slate-900/40 flex flex-col items-center justify-center cursor-pointer">
             <input 
               type="file" 
-              accept=".xlsx, .xls, .csv"
+              accept=".xlsx, .csv"
               onChange={handleFileChange}
               title="Select Excel / CSV File"
               aria-label="Select Excel / CSV File"
@@ -327,7 +360,7 @@ export default function CsvImportModal({
             />
             <FileSpreadsheet size={40} className="text-emerald-500 mb-2" />
             <span className="font-bold text-gray-700 dark:text-slate-300 text-sm">Select Excel / CSV File</span>
-            <span className="text-xs text-gray-400 dark:text-slate-500 mt-1">Accepts native Excel (.xlsx, .xls) and CSV (.csv) sheets</span>
+            <span className="text-xs text-gray-400 dark:text-slate-500 mt-1">Accepts native Excel (.xlsx) and CSV (.csv) sheets</span>
           </div>
 
           {csvPreview.length > 0 && (

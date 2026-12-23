@@ -187,25 +187,29 @@ export default function StockManagement() {
     }
 
     try {
-      const data = stockItems.slice().sort((a, b) => a.name.localeCompare(b.name)).map(item => {
-        const isLowStock = item.quantity <= item.minThreshold;
-        return {
-          "Item Name": item.name,
-          "In Stock": item.quantity,
-          "Unit": item.unit,
-          "Alert Threshold": item.minThreshold,
-          "Status": isLowStock ? "Low Stock" : "In Stock",
-          "Last Updated": new Date(item.lastUpdated).toLocaleString('en-IN')
-        };
-      });
-
-      const XLSX = await import('xlsx');
-      const worksheet = XLSX.utils.json_to_sheet(data);
-      const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, "Stock Inventory");
+      const { default: writeXlsxFile } = await import('write-excel-file/browser');
+      const sorted = stockItems.slice().sort((a, b) => a.name.localeCompare(b.name));
+      const rows = [
+        [
+          { value: 'Item Name', fontWeight: 'bold' as const },
+          { value: 'In Stock', fontWeight: 'bold' as const },
+          { value: 'Unit', fontWeight: 'bold' as const },
+          { value: 'Alert Threshold', fontWeight: 'bold' as const },
+          { value: 'Status', fontWeight: 'bold' as const },
+          { value: 'Last Updated', fontWeight: 'bold' as const },
+        ],
+        ...sorted.map(item => [
+          { type: String, value: String(item.name ?? '') },
+          { type: Number, value: Number(item.quantity ?? 0) },
+          { type: String, value: String(item.unit ?? '') },
+          { type: Number, value: Number(item.minThreshold ?? 0) },
+          { type: String, value: item.quantity <= item.minThreshold ? 'Low Stock' : 'In Stock' },
+          { type: String, value: new Date(item.lastUpdated).toLocaleString('en-IN') },
+        ]),
+      ];
 
       const fileName = `Stock_Inventory_${new Date().toISOString().split('T')[0]}.xlsx`;
-      XLSX.writeFile(workbook, fileName);
+      await writeXlsxFile(rows, { sheet: 'Stock Inventory' }).toFile(fileName);
       showToast(`Stock inventory Excel file successfully downloaded!`, 'success');
     } catch (err: any) {
       console.error(err);
@@ -220,36 +224,52 @@ export default function StockManagement() {
     }
 
     try {
-      const XLSX = await import('xlsx');
-      const workbook = XLSX.utils.book_new();
+      const { default: writeXlsxFile } = await import('write-excel-file/browser');
 
       // Sheet 1: Daily Summary
-      const summaryData = groupedDailyReport.map(group => ({
-        "Item Name": group.itemName,
-        "Total In": group.totalIn,
-        "Total Out (Daily Use)": group.totalOut,
-        "Unit": group.unit
-      }));
-      const summaryWS = XLSX.utils.json_to_sheet(summaryData);
-      XLSX.utils.book_append_sheet(workbook, summaryWS, "Daily Summary");
+      const summaryRows = [
+        [
+          { value: 'Item Name', fontWeight: 'bold' as const },
+          { value: 'Total In', fontWeight: 'bold' as const },
+          { value: 'Total Out (Daily Use)', fontWeight: 'bold' as const },
+          { value: 'Unit', fontWeight: 'bold' as const },
+        ],
+        ...groupedDailyReport.map(group => [
+          { type: String, value: String(group.itemName ?? '') },
+          { type: Number, value: Number(group.totalIn ?? 0) },
+          { type: Number, value: Number(group.totalOut ?? 0) },
+          { type: String, value: String(group.unit ?? '') },
+        ]),
+      ];
 
       // Sheet 2: Transaction Log
-      const timelineData = filteredTransactions.map(tx => {
-        const item = stockItems?.find(i => i.id === tx.stockItemId);
-        return {
-          "Time": formatTimestampToTime(tx.timestamp),
-          "Item Name": item?.name || 'Unknown',
-          "Type": tx.type === 'in' ? 'Stock In' : 'Stock Out',
-          "Quantity": tx.quantity,
-          "Unit": item?.unit || '',
-          "Reason": tx.reason || ''
-        };
-      });
-      const timelineWS = XLSX.utils.json_to_sheet(timelineData);
-      XLSX.utils.book_append_sheet(workbook, timelineWS, "Transaction Log");
+      const timelineRows = [
+        [
+          { value: 'Time', fontWeight: 'bold' as const },
+          { value: 'Item Name', fontWeight: 'bold' as const },
+          { value: 'Type', fontWeight: 'bold' as const },
+          { value: 'Quantity', fontWeight: 'bold' as const },
+          { value: 'Unit', fontWeight: 'bold' as const },
+          { value: 'Reason', fontWeight: 'bold' as const },
+        ],
+        ...filteredTransactions.map(tx => {
+          const item = stockItems?.find(i => i.id === tx.stockItemId);
+          return [
+            { type: String, value: formatTimestampToTime(tx.timestamp) },
+            { type: String, value: String(item?.name || 'Unknown') },
+            { type: String, value: tx.type === 'in' ? 'Stock In' : 'Stock Out' },
+            { type: Number, value: Number(tx.quantity ?? 0) },
+            { type: String, value: String(item?.unit || '') },
+            { type: String, value: String(tx.reason || '') },
+          ];
+        }),
+      ];
 
       const fileName = `Stock_Daily_Report_${reportDate}.xlsx`;
-      XLSX.writeFile(workbook, fileName);
+      await writeXlsxFile([
+        { sheet: 'Daily Summary', data: summaryRows },
+        { sheet: 'Transaction Log', data: timelineRows },
+      ]).toFile(fileName);
       showToast(`Stock Daily Report for ${reportDate} successfully downloaded!`, 'success');
     } catch (err: any) {
       console.error(err);

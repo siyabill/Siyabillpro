@@ -40,7 +40,8 @@
     "qrcode.react": "^4.2.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "xlsx": "^0.18.5"
+    "read-excel-file": "^9.3.32",
+    "write-excel-file": "^4.1.23"
   },
   "devDependencies": {
     "@playwright/test": "^1.61.1",
@@ -55,7 +56,7 @@
     "autoprefixer": "^10.4.19",
     "concurrently": "^8.2.2",
     "cross-env": "^7.0.3",
-    "electron": "^30.0.0",
+    "electron": "^44.13.3",
     "electron-builder": "^26.8.1",
     "jsdom": "^29.1.1",
     "postcss": "^8.4.38",

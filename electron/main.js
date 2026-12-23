@@ -118,7 +118,7 @@ protocol.registerSchemesAsPrivileged([
 // Configure logging for auto-updater
 log.transports.file.level = 'info';
 autoUpdater.logger = log;
-// Enable experimental Web Platform features (kept for Web Serial API compatibility in Electron 30)
+// Enable experimental Web Platform features (for Web Serial API compatibility)
 app.commandLine.appendSwitch('enable-experimental-web-platform-features');
 // Fix Supabase LockManager issue in Electron (Navigator LockManager null lock)
 app.commandLine.appendSwitch('enable-features', 'WebLocks');
@@ -257,12 +257,19 @@ function createWindow() {
     mainWindow = null;
   });
 
-  // Redirect renderer console messages to electron-log (redacted & truncated)
+  // Redirect renderer console messages to electron-log (redacted & truncated; supports Electron 30 and 35+ event shape)
   mainWindow.webContents.on('console-message', (event, level, message, line, sourceId) => {
+    const isDetailsObj = event && typeof event.message === 'string';
+    const rawLevel = isDetailsObj ? event.level : level;
+    const rawMessage = isDetailsObj ? event.message : message;
+    const rawLine = isDetailsObj ? event.lineNumber : line;
+    const rawSourceId = isDetailsObj ? event.sourceId : sourceId;
     const levels = ['debug', 'info', 'warn', 'error'];
-    const lvl = levels[level] || 'info';
-    const srcLabel = sourceId ? path.basename(sourceId) : 'renderer';
-    log[lvl](`[Renderer] ${sanitizeConsoleMessage(message)} (${srcLabel}:${line})`);
+    const lvl = typeof rawLevel === 'string' && levels.includes(rawLevel)
+      ? rawLevel
+      : (levels[rawLevel] || 'info');
+    const srcLabel = rawSourceId ? path.basename(rawSourceId) : 'renderer';
+    log[lvl](`[Renderer] ${sanitizeConsoleMessage(rawMessage)} (${srcLabel}:${rawLine})`);
   });
 
   mainWindow.webContents.on('render-process-gone', (_event, details) => {
